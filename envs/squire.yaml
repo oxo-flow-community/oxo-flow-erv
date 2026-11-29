@@ -3,8 +3,19 @@ channels:
   - conda-forge
   - bioconda
 dependencies:
-  # SQuIRE 0.9.9.92 is the version the source project used
-  - squire=0.9.9.92
-  - bedtools=2.31.1
+  # SQuIRE 0.9.9.92 is python 2 only (the earlier python=3.10 pin made the
+  # environment unsolvable before anything else was even considered).
+  - python=2.7
+  # Versions SQuIRE 0.9.9.92 works with. bedtools=2.31.1 (the earlier pin)
+  # conflicts with the bedtools 2.25.0 that SQuIRE itself requires.
+  - bedtools=2.25.0
   - samtools=1.15
-  - python=3.10
+  - stringtie
+  - pyfaidx=0.5.9
+  - six
+  # SQuIRE itself is deliberately not listed.
+  # Its bioconda recipe requires r-base 3.4.1, which needs icu 54 -- a package
+  # that is no longer published -- so `conda install squire` cannot solve for
+  # anyone. The package is noarch and pure Python; install it with --no-deps
+  # once this environment exists:
+  #   bash scripts/install_squire.sh <env-prefix>

@@ -68,6 +68,22 @@ cd oxo-flow-erv
 - **Compute**: up to 10 threads / 32 GB per STAR rule; conda/mamba at runtime
   for the pinned `envs/*.yaml`
 
+**SQuIRE needs one extra step.** Its bioconda recipe requires `r-base 3.4.1`,
+which needs `icu 54` — no longer published — so `conda install squire` cannot
+solve on any machine. `envs/squire.yaml` therefore pins only the runtime
+dependencies (python 2.7, bedtools 2.25.0, samtools, stringtie, pyfaidx, six);
+install the package itself once:
+
+```bash
+conda env create -f envs/squire.yaml -p /path/to/env
+bash scripts/install_squire.sh /path/to/env
+```
+
+(If oxo-flow created the environment, point the script at that prefix —
+`oxo-flow env list` prints it.) The workflow raises `ZeroDivisionError` without
+this step, because stock `Count.py` crashes on samples whose reads are all
+uniquely mapped; that bug is patched at run time by `squire_patch = "on"`.
+
 A tiny synthetic kit ships in `test/fixtures` (20 kb genome, 3 genes, 10 ERV
 fragments, 4 proviruses, 2 samples in 2 groups) so a fresh clone validates and
 dry-runs without downloading hg38.
@@ -189,10 +205,14 @@ Two defaults worth knowing:
 oxo-flow 0.13.1; `test/run.sh` also executes the annotation, SQuIRE-clean and
 ERVmap-annotation scripts against the fixtures.
 
-**SQuIRE was not run live**: `squire=0.9.9.92` could not be installed in the
-verification environment (conda conflict) and the container image is unavailable
-there. Its command is copied from the source pipeline; `metadata.json` records
-`rating: dry-run-verified`.
+**SQuIRE was exercised live.** The environment described under Requirements was
+created from `envs/squire.yaml` (python 2.7) and `scripts/install_squire.sh` was
+run against it. On a real BAM slice that makes stock 0.9.9.92 die with
+`ZeroDivisionError`, the patched run completes and writes both levels; its
+locus table is byte-identical to the container-based ERV-pipeline run on the
+same slice. `metadata.json` still records `rating: dry-run-verified` for the
+full DAG (no end-to-end cohort run has been done here), but the SQuIRE step
+itself is no longer untested.
 
 ## Source
 

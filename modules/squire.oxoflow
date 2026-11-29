@@ -35,6 +35,12 @@ output = [
 log = "{config.out_dir}/logs/squire/{group}/{sample}.log"
 shell = """
 set -eo pipefail
+if ! command -v squire >/dev/null 2>&1; then
+    echo "squire is not installed in this environment." >&2
+    echo "Install it once with: bash scripts/install_squire.sh <env-prefix>" >&2
+    echo "(its bioconda recipe cannot solve: r-base 3.4.1 needs icu 54)" >&2
+    exit 1
+fi
 mkdir -p {config.out_dir}/squire/{group}/{sample} {config.out_dir}/_tmp "$(dirname {log})" {config.out_dir}/reference
 mkdir -p {config.out_dir}/squire/{group}/{sample}/map
 ln -sfn "$(readlink -f {input[0]})" {config.out_dir}/squire/{group}/{sample}/map/{sample}.bam
