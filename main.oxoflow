@@ -92,6 +92,11 @@ telescope_ncpu = 1
 # (`squire Count --read_length 36`); set it to your actual read length otherwise.
 squire_read_length = 36
 squire_build = "hg38"
+# "on" patches a private copy of SQuIRE's Count.py once, because the stock
+# version raises ZeroDivisionError on samples whose reads are all uniquely
+# mapped (an empty temp file makes `awk 'FNR==NR'` drop every line). Set "off"
+# to run the conda environment unchanged.
+squire_patch = "on"
 
 # --- aggregation ---
 # a subfamily counts as "supported by a tool" when any sample reaches this count.

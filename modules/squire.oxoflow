@@ -38,10 +38,31 @@ set -eo pipefail
 mkdir -p {config.out_dir}/squire/{group}/{sample} {config.out_dir}/_tmp "$(dirname {log})" {config.out_dir}/reference
 mkdir -p {config.out_dir}/squire/{group}/{sample}/map
 ln -sfn "$(readlink -f {input[0]})" {config.out_dir}/squire/{group}/{sample}/map/{sample}.bam
+# Stock Count.py separates unique from multi-mapping reads with
+#   awk 'FNR==NR{a[$4]++;next}!a[$4]{print $0}' dupe first
+# When dupe is empty (all reads uniquely mapped, or no pair within 500 bp),
+# awk sees one input stream, FNR==NR is true for every line of `first`, the
+# unique bed ends up empty and uniquecount() divides by zero. Patch a private
+# copy of the package once; `squire_patch = "off"` uses the env unchanged.
+PATCH={config.out_dir}/_squire_patched
+PATCH_ENV=""
+if [ "{config.squire_patch}" = "on" ]; then
+    if [ ! -s "$PATCH/squire/Count.py" ]; then
+        SRC=$(python -c "import squire,os;print(os.path.dirname(squire.__file__))")
+        T="$PATCH.tmp.$$"
+        rm -rf "$T" && mkdir -p "$T"
+        cp -a "$SRC" "$T/squire"
+        sed -i 's/FNR==NR/FILENAME==ARGV[1]/g' "$T/squire/Count.py"
+        grep -q 'FILENAME==ARGV' "$T/squire/Count.py"
+        mv -T "$T/squire" "$PATCH/squire" 2>/dev/null || true
+        rm -rf "$T"
+    fi
+    PATCH_ENV="PYTHONPATH=$PATCH"
+fi
 TMP={config.out_dir}/_tmp/{group}.{sample}.squire
 rm -rf "$TMP" && mkdir -p "$TMP"
 export TMPDIR="$TMP"
-squire Count \
+env $PATCH_ENV squire Count \
     --map_folder {config.out_dir}/squire/{group}/{sample}/map \
     --clean_folder {config.out_dir}/annotation/squire_clean \
     --count_folder {config.out_dir}/squire/{group}/{sample} \

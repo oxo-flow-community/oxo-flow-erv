@@ -117,7 +117,7 @@ Versions are pinned in `envs/*.yaml` (conda-forge + bioconda).
 | ERVmap | STAR 2.7.7a + bedtools 2.31.1 | see below |
 | assign | telescope 1.0.3 (+ samtools 1.18) | `--max_iter 200 --theta_prior 200000 --ncpu 1` on a name-collated BAM |
 | TEcount | TEtranscripts 2.2.3 | `--sortByPos --format BAM --mode multi --GTF <gene_gtf> --TE <te_exon_gtf>` |
-| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length 36` on the pipeline BAM over the full-TE clean_folder (Map is not in the DAG) |
+| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length 36` on the pipeline BAM over the full-TE clean_folder (Map is not in the DAG); `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
 | aggregate | python 3.10 | per-sample long tables merged per group; source `cohort` column kept as `group` |
 
 ## ERVmap: how it's run and pitfalls handled
