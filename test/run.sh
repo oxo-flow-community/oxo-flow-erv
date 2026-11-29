@@ -4,6 +4,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OXO=${OXO:-oxo-flow}
+REQ=0.13.1
+
+echo "==> engine version (>= $REQ required)"
+HAVE=$("$OXO" --version 2>/dev/null | head -1 | awk '{print $NF}')
+if [ -z "$HAVE" ]; then
+    echo "cannot read the oxo-flow version from: $OXO --version"
+    exit 1
+fi
+if [ "$(printf '%s\n%s\n' "$REQ" "$HAVE" | sort -V | head -1)" != "$REQ" ]; then
+    echo "oxo-flow $HAVE is too old; this workflow needs >= $REQ"
+    echo "(older engines reject namespaced rule names such as ervmap::ervmap_count)"
+    exit 1
+fi
+echo "oxo-flow $HAVE"
 
 echo "==> validate"
 "$OXO" validate main.oxoflow
