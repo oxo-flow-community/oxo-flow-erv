@@ -22,6 +22,7 @@ author = "oxo-flow-community"
 
 [[rules]]
 name = "squire_count"
+# SQuIRE read length is 36 bp, matching config.squire_read_length.
 description = "Run squire Count on the coordinate-sorted BAM"
 input = [
     "{config.out_dir}/bam/{group}/{sample}/{sample}.sorted.bam",
