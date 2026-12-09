@@ -46,13 +46,13 @@ grep -q "fastp_pe.*\[skip" /tmp/oxo-erv-dryrun-se-$$.txt
 
 echo "==> debug: expanded commands contain no literal placeholders"
 OUT=$("$OXO" debug main.oxoflow 2>&1)
-echo "$OUT" | grep -q '{sample}' && { echo "unexpanded {sample} in debug output"; exit 1; } || true
-echo "$OUT" | grep -q '{config\.' && { echo "unexpanded {config.*} in debug output"; exit 1; } || true
+grep -q '{sample}' <<<"$OUT" && { echo "unexpanded {sample} in debug output"; exit 1; } || true
+grep -q '{config\.' <<<"$OUT" && { echo "unexpanded {config.*} in debug output"; exit 1; } || true
 
 echo "==> the sample group is materialised as a directory level"
 OUT=$("$OXO" debug main.oxoflow 2>&1)
-echo "$OUT" | grep -q "results/fastp/cohort_a/sample_01/"
-echo "$OUT" | grep -q "results/fastp/cohort_b/sample_02/"
+grep -q "results/fastp/cohort_a/sample_01/" <<<"$OUT"
+grep -q "results/fastp/cohort_b/sample_02/" <<<"$OUT"
 
 echo "==> ERVmap BED contig guard"
 printf 'chr1\t12000\nchr2\t8000\n' > /tmp/erv-fai-$$.fai
