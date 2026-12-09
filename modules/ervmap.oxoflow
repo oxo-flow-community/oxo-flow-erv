@@ -58,7 +58,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.align.log"
 shell = """
-mkdir -p {config.out_dir}/ervmap/{group}/{sample} "$(dirname {log})"
+L={log}; mkdir -p {config.out_dir}/ervmap/{group}/{sample} "${L%/*}"
 RAM={config.ervmap_limit_bam_sort_ram}
 RAM_ARG=""
 [ "$RAM" -gt 0 ] && RAM_ARG="--limitBAMsortRAM $RAM"
@@ -99,7 +99,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.align.log"
 shell = """
-mkdir -p {config.out_dir}/ervmap/{group}/{sample} "$(dirname {log})"
+L={log}; mkdir -p {config.out_dir}/ervmap/{group}/{sample} "${L%/*}"
 RAM={config.ervmap_limit_bam_sort_ram}
 RAM_ARG=""
 [ "$RAM" -gt 0 ] && RAM_ARG="--limitBAMsortRAM $RAM"
@@ -136,7 +136,7 @@ input = [
 output = ["{config.out_dir}/ervmap/{group}/{sample}/{sample}ERVresults.txt"]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.count.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 bedtools coverage -nonamecheck -a {input[1]} -b {input[0]} -counts -sorted \
     > {output[0]} 2> {log}
 test -s {output[0]} || { echo "empty ERVmap output" >&2; exit 1; }
@@ -162,7 +162,7 @@ input = [
 output = ["{config.out_dir}/ervmap/{group}/{sample}/{sample}.locus.tsv"]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.normalize.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 python3 scripts/normalize_ervmap.py {input[0]} {input[1]} {output[0]} 2> {log}
 """
 

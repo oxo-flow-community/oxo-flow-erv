@@ -31,7 +31,7 @@ input = [
 output = ["{config.out_dir}/aggregate/per_sample/{group}/{sample}.long.tsv.gz"]
 log = "{config.out_dir}/logs/aggregate/{group}/{sample}.log"
 shell = """
-mkdir -p {config.out_dir}/aggregate/per_sample/{group} "$(dirname {log})"
+L={log}; mkdir -p {config.out_dir}/aggregate/per_sample/{group} "${L%/*}"
 python3 scripts/aggregate_expression.py {config.out_dir} {group} {sample} \
     {input[5]} {input[6]} 2> {log}
 """
@@ -55,7 +55,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/aggregate/merge.log"
 shell = """
-mkdir -p {config.out_dir}/aggregate "$(dirname {log})"
+mkdir -p {config.out_dir}/aggregate {config.out_dir}/logs/aggregate
 python3 scripts/merge_expression.py {config.out_dir}/aggregate/per_sample \
     {config.out_dir} {config.min_count} 2> {log}
 """

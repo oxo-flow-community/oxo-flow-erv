@@ -38,7 +38,7 @@ input = ["{config.genome_fa}"]
 output = ["{config.out_dir}/reference/genome.fa.fai"]
 log = "{config.out_dir}/logs/annotation/genome_fai.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 samtools faidx -o {output[0]} {input[0]} > {log} 2>&1
 """
 
@@ -59,7 +59,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/annotation/build_locus_gtf.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 python3 scripts/build_locus_from_rmsk.py {input[0]} "{config.erv_families}" \
     {output[0]} {output[2]} {output[1]} "{config.chroms}" 2> {log}
 """
@@ -77,7 +77,7 @@ input = ["{config.rmsk_table}"]
 output = ["{config.out_dir}/annotation/te_locus_map_full.tsv"]
 log = "{config.out_dir}/logs/annotation/build_full_locus_map.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 # "-" as family list disables the filter; "-" as GTF/EXON skips writing them
 python3 scripts/build_locus_from_rmsk.py {input[0]} - - {output[0]} - \
     "{config.chroms}" 2> {log}
@@ -99,7 +99,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/annotation/squire_clean_folder.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 python3 scripts/make_squire_clean.py {input[0]} \
     "{config.out_dir}/annotation/squire_clean" 2> {log}
 """
@@ -120,7 +120,7 @@ input = [
 output = ["{config.out_dir}/reference/ERVmap.sorted.bed"]
 log = "{config.out_dir}/logs/annotation/ervmap_bed_sort.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 # The official BED is in lexicographic chromosome order (chr1, chr10, ...,
 # chr2). `bedtools coverage -sorted` compares that order with the BAM header
 # order and aborts mid-file when they differ, which silently truncates the
@@ -147,7 +147,7 @@ input = [
 output = ["{config.out_dir}/annotation/ervmap_annotation.tsv"]
 log = "{config.out_dir}/logs/annotation/ervmap_annotate.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 python3 scripts/annotate_ervmap.py {input[0]} {input[1]} {output[0]} 2> {log}
 """
 

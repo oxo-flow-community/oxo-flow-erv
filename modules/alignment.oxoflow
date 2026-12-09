@@ -33,7 +33,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/fastp/{group}/{sample}.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 fastp -i {input[0]} -I {input[1]} -o {output[0]} -O {output[1]} \
     --html {output[2]} --json {output[3]} \
     --length_required {config.fastp_min_length} \
@@ -61,7 +61,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/fastp/{group}/{sample}.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 fastp -i {input[0]} -o {output[0]} \
     --html {output[1]} --json {output[2]} \
     --length_required {config.fastp_min_length} \
@@ -92,7 +92,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/star/{group}/{sample}.log"
 shell = """
-mkdir -p {config.out_dir}/star/{group}/{sample} "$(dirname {log})"
+L={log}; mkdir -p {config.out_dir}/star/{group}/{sample} "${L%/*}"
 RAM={config.star_limit_bam_sort_ram}
 RAM_ARG=""
 [ "$RAM" -gt 0 ] && RAM_ARG="--limitBAMsortRAM $RAM"
@@ -135,7 +135,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/star/{group}/{sample}.log"
 shell = """
-mkdir -p {config.out_dir}/star/{group}/{sample} "$(dirname {log})"
+L={log}; mkdir -p {config.out_dir}/star/{group}/{sample} "${L%/*}"
 RAM={config.star_limit_bam_sort_ram}
 RAM_ARG=""
 [ "$RAM" -gt 0 ] && RAM_ARG="--limitBAMsortRAM $RAM"
@@ -175,7 +175,7 @@ output = [
 log = "{config.out_dir}/logs/samtools/{group}/{sample}.sort.log"
 shell = """
 set -eo pipefail
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})" {config.out_dir}/_tmp
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}" {config.out_dir}/_tmp
 # -m 512M: sort's default 768M per thread over-allocates on many-core boxes
 samtools sort -@ {threads} -m 2G -T {config.out_dir}/_tmp/{group}.{sample}.sort \
     -o {output[0]} {input[0]} > {log} 2>&1
@@ -201,7 +201,7 @@ input = [
 output = ["{config.out_dir}/gene_counts/{group}/{sample}/{sample}_featureCounts.txt"]
 log = "{config.out_dir}/logs/featurecounts/{group}/{sample}.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 # -s 0 on purpose: the source pipeline's TCASIA-compatible gene matrices were
 # built unstranded, so new samples stay comparable with them.
 # -O: count a read for every gene it overlaps. Without it, shared reads are
@@ -228,7 +228,7 @@ input = [
 output = ["{config.out_dir}/gene_counts/{group}/{sample}/{sample}_featureCounts.txt"]
 log = "{config.out_dir}/logs/featurecounts/{group}/{sample}.log"
 shell = """
-mkdir -p "$(dirname {output[0]})" "$(dirname {log})"
+D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 # -s 0 and -O on purpose (see featurecounts_pe)
 featureCounts -T {threads} -O -s 0 -t exon -g gene_id \
     -a {input[1]} -o {output[0]} {input[0]} > {log} 2>&1

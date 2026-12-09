@@ -28,7 +28,7 @@ output = ["{config.out_dir}/telescope/{group}/{sample}/{sample}.report.tsv"]
 log = "{config.out_dir}/logs/telescope/{group}/{sample}.log"
 shell = """
 set -eo pipefail
-mkdir -p {config.out_dir}/telescope/{group}/{sample} {config.out_dir}/_tmp "$(dirname {log})"
+L={log}; mkdir -p {config.out_dir}/telescope/{group}/{sample} {config.out_dir}/_tmp "${L%/*}"
 TMP={config.out_dir}/_tmp/{group}.{sample}.telescope
 rm -rf "$TMP" && mkdir -p "$TMP"
 export TMPDIR="$TMP"

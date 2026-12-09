@@ -202,9 +202,10 @@ Two defaults worth knowing:
 ## Verification
 
 `oxo-flow validate` / `lint` / `dry-run` (paired- and single-end) pass on the
-latest oxo-flow release (minimum 0.13.1); 0 errors, 30 warnings (stale pe/se
-when-gates). `test/run.sh` also executes the annotation, SQuIRE-clean and
-ERVmap-annotation scripts against the fixtures.
+latest oxo-flow release (minimum 0.13.1); 0 errors, 13 warnings (8 pe/se
+when-gate or shared-path notices, 5 shell-idiom notices). `test/run.sh` also
+executes the annotation, SQuIRE-clean and ERVmap-annotation scripts against the
+fixtures.
 
 **SQuIRE was exercised live.** The environment described under Requirements was
 created from `envs/squire.yaml` (python 2.7) and `scripts/install_squire.sh` was
