@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Focused test for the aggregation scripts' output schema.
+
+The upstream refresh renamed the aggregation column from `group` to `cohort`
+(matching SunPast/ERV-pipeline).  The engine wildcard stays `{group}`, so this
+test pins the boundary: directories use the sample-group name, tables use
+`cohort`, and a stale `group` table is rejected rather than silently merged.
+
+Usage: python3 test/test_aggregate.py
+"""
+import csv
+import gzip
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+AGGREGATE = ROOT / "scripts" / "aggregate_expression.py"
+MERGE = ROOT / "scripts" / "merge_expression.py"
+
+COHORT = "cohort_a"
+SAMPLE = "sample_01"
+L1 = "L1__chr1_100_200_+"
+L2 = "L2-int__chr1_300_400_-"
+
+
+def write_tree(root):
+    """Create the minimal four-tool tree aggregate_expression.py reads."""
+    root = Path(root)
+    (root / "annotation").mkdir(parents=True)
+    (root / "annotation" / "te_locus_map.tsv").write_text(
+        "locus_id\tsubfamily\tfamily\trep_class\tregion_type\tchr\tstart\tend\tstrand\tmilli_div\n"
+        f"{L1}\tL1\tERV1\tLTR\tltr\tchr1\t100\t200\t+\t50\n"
+        f"{L2}\tL2-int\tERVK\tLTR\tinternal\tchr1\t300\t400\t-\t80\n"
+    )
+    (root / "annotation" / "ervmap_annotation.tsv").write_text(
+        "ervmap_id\tsubfamily\nprov1\tL1\n"
+    )
+
+    tel = root / "telescope" / COHORT / SAMPLE
+    tel.mkdir(parents=True)
+    (tel / f"{SAMPLE}.report.tsv").write_text(
+        "## RunInfo\n"
+        "transcript\tlocus\tcount\n"
+        f"{L1}\t{L1}\t10\n"
+    )
+
+    tt = root / "tetranscripts" / COHORT / SAMPLE
+    tt.mkdir(parents=True)
+    (tt / f"{SAMPLE}.cntTable").write_text(
+        "Geneid\tSample\n"
+        f'"{L2}:ERVK:LTR"\t4\n'
+    )
+
+    sq = root / "squire" / COHORT / SAMPLE
+    sq.mkdir(parents=True)
+    fields = [""] * 16
+    fields[3] = f"chr1|100|200|L1:ERV1:LTR|50|+"
+    fields[15] = "6"
+    (sq / f"{SAMPLE}_TEcounts.txt").write_text(
+        "TE_ID\t" + "\t".join(str(i) for i in range(15)) + "\n"
+        + "\t".join(fields) + "\n"
+    )
+    (sq / f"{SAMPLE}_subFcounts.txt").write_text(
+        "chrom\tstart\tTE\tstrand\tlength\tcpms\ttot_counts\n"
+        "chr1\t100\tL1:ERV1:LTR\t+\t100\t1.0\t6\n"
+    )
+
+    ev = root / "ervmap" / COHORT / SAMPLE
+    ev.mkdir(parents=True)
+    (ev / f"{SAMPLE}.locus.tsv").write_text(
+        "locus_id\tchr\tstart\tend\tstrand\tsubfamily\tfamily\tcount\n"
+        "ERVmap_prov1\tchr1\t100\t200\t+\tL1\tERV1\t5\n"
+    )
+
+
+def read_tsv(path):
+    with gzip.open(path, "rt") if str(path).endswith(".gz") else open(path) as fh:
+        return list(csv.DictReader(fh, delimiter="\t"))
+
+
+class AggregateSchemaTest(unittest.TestCase):
+    def test_tables_use_the_upstream_cohort_column(self):
+        # Arrange
+        with tempfile.TemporaryDirectory() as tmp:
+            outdir = Path(tmp) / "results"
+            write_tree(outdir)
+            subprocess.run(
+                [sys.executable, str(AGGREGATE), str(outdir), COHORT, SAMPLE,
+                 str(outdir / "annotation" / "te_locus_map.tsv"),
+                 str(outdir / "annotation" / "ervmap_annotation.tsv")],
+                check=True, capture_output=True,
+            )
+
+            # Act
+            long_path = outdir / "aggregate" / "per_sample" / COHORT / f"{SAMPLE}.long.tsv.gz"
+            with gzip.open(long_path, "rt") as fh:
+                header = fh.readline().rstrip("\n")
+            subprocess.run(
+                [sys.executable, str(MERGE), str(outdir / "aggregate" / "per_sample"),
+                 str(outdir), "2"],
+                check=True, capture_output=True,
+            )
+
+            # Assert
+            self.assertEqual(header, "tool\tcohort\tsample\tlevel\tfeature\tregion_type\tcount\tmilli_div")
+            rows = read_tsv(outdir / "aggregate" / "erv_expression_long.tsv.gz")
+            self.assertTrue(rows)
+            self.assertEqual({r["cohort"] for r in rows}, {COHORT})
+
+            qc = read_tsv(outdir / "aggregate" / "qc_per_sample.tsv")
+            self.assertEqual(set(qc[0]), {"tool", "cohort", "sample",
+                                          "total_counts", "n_positive_loci", "flag"})
+            self.assertEqual(len(qc), 4)
+
+            evid = read_tsv(outdir / "aggregate" / "erv_subfamily_evidence.tsv.gz")
+            by_sf = {r["subfamily"]: r for r in evid}
+            self.assertEqual(by_sf["L1"]["n_tools_support"], "2")
+            self.assertEqual(by_sf["L1"]["ervmap_support"], "1")
+            self.assertEqual(by_sf["L2-int"]["n_tools_support"], "1")
+            self.assertEqual(by_sf["L2-int"]["ervmap_support"], "0")
+
+    def test_merge_rejects_a_stale_group_header(self):
+        # Arrange
+        with tempfile.TemporaryDirectory() as tmp:
+            per_dir = Path(tmp) / "per_sample" / COHORT
+            per_dir.mkdir(parents=True)
+            with gzip.open(per_dir / f"{SAMPLE}.long.tsv.gz", "wt") as fh:
+                fh.write("tool\tgroup\tsample\tlevel\tfeature\tregion_type\tcount\tmilli_div\n")
+
+            # Act / Assert
+            with self.assertRaises(subprocess.CalledProcessError):
+                subprocess.run(
+                    [sys.executable, str(MERGE), str(Path(tmp) / "per_sample"),
+                     str(Path(tmp) / "results"), "2"],
+                    check=True, capture_output=True,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

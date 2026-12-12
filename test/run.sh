@@ -73,4 +73,7 @@ test "$(($(wc -l < /tmp/erv-annot-$$.tsv) - 1))" -eq 4
 rm -rf /tmp/erv-locus-$$.gtf /tmp/erv-map-$$.tsv /tmp/erv-exon-$$.gtf \
     /tmp/erv-squire-$$ /tmp/erv-annot-$$.tsv /tmp/oxo-erv-dryrun-*-$$.txt
 
+echo "==> aggregation schema (cohort column, per-cohort products)"
+python3 test/test_aggregate.py
+
 echo "PASS"

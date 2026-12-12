@@ -7,8 +7,8 @@
   "source": {
     "repo": "SunPast/ERV-pipeline",
     "url": "https://github.com/SunPast/ERV-pipeline",
-    "tag": "main@02ae748",
-    "sha": "02ae7481ff8e967ee6532830d0060547b967e57d",
+    "tag": "main@77cf1ec",
+    "sha": "77cf1ece9e2692438df0b9465dc07f25144fdf04",
     "license": "MIT"
   },
   "created": "2026-11-05",
@@ -26,7 +26,7 @@
   ],
   "excluded": [
     "merge_gene_counts", "compute_gene_factors", "import_external_gene_counts",
-    "export_standard", "squire_map"
+    "export_standard", "squire_map", "annotation_check"
   ],
   "rule_count": 22,
   "tools": ["fastp", "star", "samtools", "subread", "bedtools", "ervmap", "telescope", "tetranscripts", "squire", "python"],

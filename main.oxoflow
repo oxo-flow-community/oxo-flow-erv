@@ -20,8 +20,10 @@
 #
 # Cohort == [[sample_groups]] name, exposed to the rules as {group}: every
 # per-sample output keeps the source layout {tool}/{group}/{sample}/..., so a
-# cohort is a first-class directory level, not a naming convention.  Sample
-# names may repeat across groups.
+# cohort is a first-class directory level, not a naming convention.  The
+# aggregation tables carry the upstream `cohort` column; only the engine
+# wildcard and directory level keep the {group} spelling.  Sample names may
+# repeat across groups.
 #
 # Reference data: test/fixtures/reference is a tiny synthetic kit (20 kb genome,
 # 3 genes, 10 ERV fragments, 4 proviruses) so a fresh clone can be validated
