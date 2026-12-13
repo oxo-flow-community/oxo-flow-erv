@@ -197,7 +197,28 @@ Two defaults worth knowing:
   `min_count = 1` to reproduce it literally.
 - `squire_read_length = 36` — matches the source default and the `--read_length
   36` hard-coded in the rerun scripts. Set it to your actual read length
-  otherwise.
+  otherwise. SQuIRE uses it only to scale its own gene counts
+  (`coverage*length/read_length`), not the TE counts.
+- **Strandedness is not a config key.** `TEcount` runs without `--stranded`
+  (tool default `no`) and `featureCounts` with a hard-coded `-s 0`, which
+  matches the unstranded libraries this pipeline was compared on. A dUTP library
+  needs the flags edited in `modules/tetranscripts.oxoflow` and
+  `modules/alignment.oxoflow`, followed by requantification.
+- **STAR's multi-mapping caps are the defaults (10 / 50) in the main alignment
+  rule**, so the BAMs stay comparable with the source pipeline. ERVmap's own
+  alignment passes `--outFilterMultimapNmax 1` but leaves
+  `--outAnchorMultimapNmax` at 10: the strict-unique result comes from the
+  final filter, not from the anchor preset.
+- **The aggregation outputs are TSV** (`erv_expression_long.tsv.gz`,
+  `qc_per_sample.tsv`, `erv_subfamily_evidence.tsv.gz`), unlike the CSV tables
+  in `standard/` on the Snakemake side. Nothing consumes them as CSV yet; a
+  loader that expects CSV needs a conversion step.
+
+`n_tools_support` in `erv_subfamily_evidence.tsv.gz` is a cohort-level union: it
+counts the rmsk-based tools that reach `min_count` in *any* sample of the group,
+which is the source definition. The per-sample ">= 2 of 3 tools" rule and the
+"k >= 2 samples" cohort filter are not applied here; they are computed
+downstream from the per-sample rows of the long table.
 
 ## Verification
 

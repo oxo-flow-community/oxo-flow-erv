@@ -61,8 +61,13 @@ if [ "{config.squire_patch}" = "on" ]; then
         cp -a "$SRC" "$T/squire"
         sed -i 's/FNR==NR/FILENAME==ARGV[1]/g' "$T/squire/Count.py"
         grep -q 'FILENAME==ARGV' "$T/squire/Count.py"
-        mv -T "$T/squire" "$PATCH/squire" 2>/dev/null || true
+        # Two jobs may build the patch at once; the loser keeps the winner's copy.
+        mv -T "$T/squire" "$PATCH/squire" 2>/dev/null || rm -rf "$T/squire"
         rm -rf "$T"
+        # Never run an unpatched Count.py: it dies with ZeroDivisionError on
+        # samples whose reads are all uniquely mapped.
+        grep -q 'FILENAME==ARGV' "$PATCH/squire/Count.py" || {
+            echo "squire_patch: $PATCH/squire/Count.py is not patched" >&2; exit 1; }
     fi
     PATCH_ENV="PYTHONPATH=$PATCH"
 fi
