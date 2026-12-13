@@ -201,20 +201,28 @@ Two defaults worth knowing:
 
 ## Verification
 
-`oxo-flow validate` / `lint` / `dry-run` (paired- and single-end) pass on the
-latest oxo-flow release (minimum 0.13.1); 0 errors, 13 warnings (8 pe/se
-when-gate or shared-path notices, 5 shell-idiom notices). `test/run.sh` also
-executes the annotation, SQuIRE-clean and ERVmap-annotation scripts against the
-fixtures.
+`oxo-flow validate` / `lint` / `dry-run` (paired- and single-end) pass. Warning
+counts depend on the engine: 0 errors / 8 warnings on 0.13.1 (shell-idiom
+notices only) and 0 errors / 13 warnings on 0.34.1 (adds when-gate and
+output-collision notices). `test/run.sh` additionally executes the annotation,
+SQuIRE-clean and ERVmap-annotation scripts against the fixtures.
 
-**SQuIRE was exercised live.** The environment described under Requirements was
-created from `envs/squire.yaml` (python 2.7) and `scripts/install_squire.sh` was
-run against it. On a real BAM slice that makes stock 0.9.9.92 die with
-`ZeroDivisionError`, the patched run completes and writes both levels; its
-locus table is byte-identical to the container-based ERV-pipeline run on the
-same slice. `metadata.json` still records `rating: dry-run-verified` for the
-full DAG (no end-to-end cohort run has been done here), but the SQuIRE step
-itself is no longer untested.
+**The full DAG has not been run end-to-end in this repository.** `metadata.json`
+records `rating: dry-run-verified`, which is the accurate description: no cohort
+has gone through alignment, four-tool quantification and aggregation here. The
+last recorded execution (`.oxo-flow/checkpoint.json`) stopped with
+`squire::squire_count_*` failing, so the `results/aggregate/*` tables in the
+working tree came from a manual run of the scripts and contain three tools, not
+four. Two consequences are now guarded rather than silent:
+
+- `merge_expression.py` takes the expected tool list and exits non-zero when a
+  tool is absent for a sample or for the whole run, instead of writing an
+  `erv_subfamily_evidence.tsv` whose `n_tools_support` silently drops a tool
+  from the denominator.
+- the `squire_patch` mechanism (`modules/squire.oxoflow`) is still the same fix
+  as the source's `patch_squire.py` (`FNR==NR` → `FILENAME==ARGV[1]`), but the
+  claim that it was validated on a real BAM slice is not backed by any artifact
+  in this repository, so it is not made here.
 
 ## Source
 

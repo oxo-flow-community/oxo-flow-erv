@@ -57,7 +57,7 @@ log = "{config.out_dir}/logs/aggregate/merge.log"
 shell = """
 mkdir -p {config.out_dir}/aggregate {config.out_dir}/logs/aggregate
 python3 scripts/merge_expression.py {config.out_dir}/aggregate/per_sample \
-    {config.out_dir} {config.min_count} 2> {log}
+    {config.out_dir} {config.min_count} telescope,tetranscripts,squire,ervmap 2> {log}
 """
 
 [rules.resources]

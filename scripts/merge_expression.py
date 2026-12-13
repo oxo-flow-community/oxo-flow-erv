@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Merge the per-sample long tables into the workflow products.
 
-Usage: merge_expression.py PER_SAMPLE_DIR OUTDIR MIN_COUNT
+Usage: merge_expression.py PER_SAMPLE_DIR OUTDIR MIN_COUNT [EXPECTED_TOOLS]
 
 PER_SAMPLE_DIR holds one directory per sample group (cohort) and one
 <sample>.long.tsv.gz inside each, i.e. the source project's
 {tool}/{cohort}/{sample} layout, with `group` carrying the cohort name.
+EXPECTED_TOOLS is a comma-separated list; every sample must contribute a row
+for each of them.  Without it a tool that produced nothing (SQuIRE failed, an
+ERVmap table went missing) is indistinguishable from a tool with no signal, and
+`n_tools_support` silently becomes 2 out of 2 instead of 2 out of 3.
 
 Outputs (all under OUTDIR/aggregate/):
   erv_expression_long.tsv.gz     every per-sample row, concatenated
@@ -28,6 +32,7 @@ import sys
 
 per_dir, outdir, min_count = sys.argv[1:4]
 min_count = float(min_count)
+expected = [t for t in (sys.argv[4].split(",") if len(sys.argv) > 4 else []) if t]
 
 os.makedirs(f"{outdir}/aggregate", exist_ok=True)
 files = sorted(glob.glob(f"{per_dir}/*/*.long.tsv.gz"))
@@ -37,6 +42,45 @@ if not files:
 long_out = f"{outdir}/aggregate/erv_expression_long.tsv.gz"
 qc = collections.defaultdict(lambda: [0.0, 0])
 sup = collections.defaultdict(set)          # (group, subfamily) -> tools
+
+# A tool can legitimately contribute zero locus rows to a sample, so presence is
+# decided by its own file on disk, not by whether any row survived aggregation.
+_TOOL_FILES = {
+    "telescope":     "{o}/telescope/{g}/{s}/{s}.report.tsv",
+    "tetranscripts": "{o}/tetranscripts/{g}/{s}/{s}.cntTable",
+    "squire":        "{o}/squire/{g}/{s}/{s}_TEcounts.txt",
+    "ervmap":        "{o}/ervmap/{g}/{s}/{s}.locus.tsv",
+}
+_groups = {}
+for path in files:
+    sample = os.path.basename(path)[: -len(".long.tsv.gz")]
+    group = os.path.basename(os.path.dirname(path))
+    _groups[(group, sample)] = path
+
+if expected:
+    missing = []
+    for (group, sample) in sorted(_groups):
+        for tool in expected:
+            f = _TOOL_FILES.get(tool, "").format(o=outdir, g=group, s=sample)
+            if not f or not os.path.exists(f):
+                missing.append(f"{group}/{sample}:{tool}")
+    absent = [t for t in expected
+              if all(not os.path.exists(_TOOL_FILES.get(t, "{o}/{g}/{s}").format(
+                  o=outdir, g=g, s=s))
+                  for g, s in _groups)]
+    if absent:
+        sys.exit(
+            "tool(s) absent from every sample: " + ", ".join(absent) +
+            " — the run did not produce them, so n_tools_support would be "
+            "computed over a smaller denominator than the workflow declares"
+        )
+    if missing:
+        shown = ", ".join(missing[:5])
+        sys.exit(
+            f"{len(missing)} per-sample tool output(s) are missing ({shown}"
+            + (", ..." if len(missing) > 5 else "") +
+            "). Refusing to write an evidence table whose denominator is unknown"
+        )
 
 with gzip.open(long_out, "wt") as fo:
     fo.write("tool\tgroup\tsample\tlevel\tfeature\tregion_type\tcount\tmilli_div\n")
