@@ -3,9 +3,11 @@
 
 Usage: merge_expression.py PER_SAMPLE_DIR OUTDIR MIN_COUNT [EXPECTED_TOOLS]
 
-PER_SAMPLE_DIR holds one directory per sample group (cohort) and one
-<sample>.long.tsv.gz inside each, i.e. the source project's
-{tool}/{cohort}/{sample} layout, with `group` carrying the cohort name.
+PER_SAMPLE_DIR holds one directory per cohort and one <sample>.long.tsv.gz
+inside each, i.e. the source project's {tool}/{cohort}/{sample} layout.  The
+engine's wildcard is `{group}`, so that is the directory spelling; the table
+column is `cohort`, matching upstream.
+
 EXPECTED_TOOLS is a comma-separated list; every sample must contribute a row
 for each of them.  Without it a tool that produced nothing (SQuIRE failed, an
 ERVmap table went missing) is indistinguishable from a tool with no signal, and
@@ -13,9 +15,9 @@ ERVmap table went missing) is indistinguishable from a tool with no signal, and
 
 Outputs (all under OUTDIR/aggregate/):
   erv_expression_long.tsv.gz     every per-sample row, concatenated
-  qc_per_sample.tsv              per tool x group x sample totals, positive
+  qc_per_sample.tsv              per tool x cohort x sample totals, positive
                                  loci and a flag
-  erv_subfamily_evidence.tsv.gz  per group x subfamily: how many of the three
+  erv_subfamily_evidence.tsv.gz  per cohort x subfamily: how many of the three
                                  RepeatMasker-based tools reach MIN_COUNT in any
                                  sample, and whether ERVmap does
 
@@ -39,9 +41,10 @@ files = sorted(glob.glob(f"{per_dir}/*/*.long.tsv.gz"))
 if not files:
     sys.exit(f"no per-sample tables under {per_dir}")
 
+LONG_HEADER = "tool\tcohort\tsample\tlevel\tfeature\tregion_type\tcount\tmilli_div"
 long_out = f"{outdir}/aggregate/erv_expression_long.tsv.gz"
 qc = collections.defaultdict(lambda: [0.0, 0])
-sup = collections.defaultdict(set)          # (group, subfamily) -> tools
+sup = collections.defaultdict(set)          # (cohort, subfamily) -> tools
 
 # A tool can legitimately contribute zero locus rows to a sample, so presence is
 # decided by its own file on disk, not by whether any row survived aggregation.
@@ -83,38 +86,39 @@ if expected:
         )
 
 with gzip.open(long_out, "wt") as fo:
-    fo.write("tool\tgroup\tsample\tlevel\tfeature\tregion_type\tcount\tmilli_div\n")
+    fo.write(LONG_HEADER + "\n")
     for path in files:
         with gzip.open(path, "rt") as fh:
-            header = next(fh)
-            assert header.startswith("tool\tgroup\tsample\tlevel"), \
-                f"unexpected header in {path}"
+            header = next(fh).rstrip("\n")
+            if header != LONG_HEADER:
+                sys.exit(f"{path}: unexpected header {header!r}; re-run "
+                         "aggregate_sample (the column is `cohort`)")
             for line in fh:
                 fo.write(line)
-                tool, group, sample, level, feature, _reg, cnt, _md = \
+                tool, cohort, sample, level, feature, _reg, cnt, _md = \
                     line.rstrip("\n").split("\t")
                 cnt = float(cnt)
                 if level == "locus":
-                    k = (tool, group, sample)
+                    k = (tool, cohort, sample)
                     qc[k][0] += cnt
                     qc[k][1] += cnt > 0
                 elif cnt >= min_count:
-                    sup[(group, feature)].add(tool)
+                    sup[(cohort, feature)].add(tool)
 
 with open(f"{outdir}/aggregate/qc_per_sample.tsv", "w") as fq:
-    fq.write("tool\tgroup\tsample\ttotal_counts\tn_positive_loci\tflag\n")
-    for (tool, group, sample), (tot, npos) in sorted(qc.items()):
+    fq.write("tool\tcohort\tsample\ttotal_counts\tn_positive_loci\tflag\n")
+    for (tool, cohort, sample), (tot, npos) in sorted(qc.items()):
         flag = "ZERO_COUNTS" if tot <= 0 else ("LOW_COUNTS" if tot < 1000 else "OK")
-        fq.write(f"{tool}\t{group}\t{sample}\t{tot:.1f}\t{npos}\t{flag}\n")
+        fq.write(f"{tool}\t{cohort}\t{sample}\t{tot:.1f}\t{npos}\t{flag}\n")
 
 rmsk_tools = {"telescope", "tetranscripts", "squire"}
 with gzip.open(f"{outdir}/aggregate/erv_subfamily_evidence.tsv.gz", "wt") as fo:
-    fo.write("group\tsubfamily\tregion_type\tn_tools_support\tervmap_support\n")
-    for (group, sf) in sorted(sup):
-        tools = sup[(group, sf)]
+    fo.write("cohort\tsubfamily\tregion_type\tn_tools_support\tervmap_support\n")
+    for (cohort, sf) in sorted(sup):
+        tools = sup[(cohort, sf)]
         reg = "internal" if sf.endswith("-int") else "ltr"
         n = len(tools & rmsk_tools)
         e = int("ervmap" in tools)
-        fo.write(f"{group}\t{sf}\t{reg}\t{n}\t{e}\n")
+        fo.write(f"{cohort}\t{sf}\t{reg}\t{n}\t{e}\n")
 
-print(f"files={len(files)} group_subfamilies={len(sup)}", file=sys.stderr)
+print(f"files={len(files)} cohort_subfamilies={len(sup)}", file=sys.stderr)
