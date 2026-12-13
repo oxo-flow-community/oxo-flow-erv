@@ -40,6 +40,7 @@ fastp -i {input[0]} -I {input[1]} -o {output[0]} -O {output[1]} \
     --qualified_quality_phred {config.fastp_qualified_quality_phred} \
     --unqualified_percent_limit {config.fastp_unqualified_percent_limit} \
     --n_base_limit {config.fastp_n_base_limit} \
+    --detect_adapter_for_pe \
     --thread {threads} > {log} 2>&1
 """
 
