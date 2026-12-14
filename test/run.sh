@@ -73,6 +73,9 @@ test "$(($(wc -l < /tmp/erv-annot-$$.tsv) - 1))" -eq 4
 rm -rf /tmp/erv-locus-$$.gtf /tmp/erv-map-$$.tsv /tmp/erv-exon-$$.gtf \
     /tmp/erv-squire-$$ /tmp/erv-annot-$$.tsv /tmp/oxo-erv-dryrun-*-$$.txt
 
+echo "==> default ERV family filter (uncertain ERV1?/ERVL? families)"
+python3 test/test_family_filter.py
+
 echo "==> aggregation schema (cohort column, per-cohort products)"
 python3 test/test_aggregate.py
 

@@ -18,9 +18,11 @@ Usage:
 RMSK columns used (0-based): 2 milliDiv, 5 genoName, 6 genoStart, 7 genoEnd,
 9 strand, 10 repName, 11 repClass, 12 repFamily.
 
-The four ERV families (ERV1, ERVK, ERVL, ERVL-MaLR) are exactly the subfamily
-universe of the ERV-SQL platform's 550-subfamily dictionary, so filtering by
-repFamily here reproduces that set without shipping the dictionary itself.
+The ERV-SQL platform's 550-subfamily dictionary also contains five names whose
+RepeatMasker repFamily is uncertain: LTR103_Mam/LTR103b_Mam (ERV1?) and
+LTR55/LTR87/LTR89 (ERVL?).  Passing those two `?` families together with the
+four certain ones reproduces the dictionary's 550-subfamily / 693,078-locus
+set on chr1-22,X,Y; the non-dictionary ERV1?/ERVL? names have no primary copies.
 
 Map columns:
   locus_id, subfamily, family, rep_class, region_type, chr, start, end,

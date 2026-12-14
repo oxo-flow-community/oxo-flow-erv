@@ -142,13 +142,19 @@ four-tool long/QC/subfamily products were already present. The one
 output-schema gap — the aggregation column was named `group` — is fixed here to
 match upstream's `cohort`.
 
+The 2026-12 review also corrected the ERV family default: five names in the
+source dictionary have an uncertain RepeatMasker family (`ERV1?` or `ERVL?`),
+so filtering only the four certain families produced 545 subfamilies / 689,691
+loci instead of the canonical 550 / 693,078. The default now passes all six
+families (see Tools table).
+
 | Upstream rule (Snakemake) | oxo-flow rule | Tool (version) | Notes |
 |---|---|---|---|
 | `fastp` | `alignment::fastp_pe` / `fastp_se` | fastp 0.23.4 | same flags; the port splits paired/single-end and gates on `layout` (upstream branches on `fq2`) |
 | `star_align` | `alignment::star_align_pe` / `star_align_se` | STAR 2.7.7a | same flags; upstream pins `--limitBAMsortRAM` (~39 GB), the port passes it only when `star_limit_bam_sort_ram > 0` |
 | `samtools_sort` | `alignment::samtools_sort` | samtools 1.15 | same `sort -m 2G` + index in one rule |
 | `gene_counts` | `alignment::featurecounts_pe` / `featurecounts_se` | subread 2.0.1 | same flags incl. `-O` (upstream `44a6673`; a read counts for every gene it overlaps); `-p` only for paired-end, `-s 0` explicit |
-| `build_locus_gtf` | `annotation::build_locus_gtf` | python 3.10 | family filter instead of the 550-name dictionary (see Deviations); one rmsk fragment = one locus |
+| `build_locus_gtf` | `annotation::build_locus_gtf` | python 3.10 | six-family filter instead of the 550-name dictionary (see Deviations); one rmsk fragment = one locus |
 | `build_full_locus_map` | `annotation::build_full_locus_map` | python 3.10 | identical |
 | `squire_clean_folder` | `annotation::squire_clean_folder` | python 3.10 | identical clean_folder written from the unfiltered repeat map, not SQuIRE's native `Build` output |
 | `annotation_check` | — | — | diagnostic overlap report over the private provirus GTF; not ported (the port does not depend on that GTF) |
@@ -175,7 +181,7 @@ Versions are pinned in `envs/*.yaml` (conda-forge + bioconda).
 | align | STAR 2.7.7a | `--outSAMunmapped Within --outFilterMismatchNmax 15 --outSAMattributes All --outFilterIntronMotifs RemoveNoncanonical --outSAMstrandField intronMotif --twopassMode Basic --quantMode GeneCounts --outSAMtype BAM Unsorted`; `--limitBAMsortRAM` only when `star_limit_bam_sort_ram > 0` |
 | sort/index | samtools 1.15 | `sort -m 2G` then `index` |
 | gene counts | subread 2.0.1 (featureCounts) | `-p` (PE only) `-O -s 0 -t exon -g gene_id` (unstranded, to match the TCASIA matrices; `-O` counts a read for every gene it overlaps) |
-| ERV definition | python 3.10 | `repFamily ∈ {ERV1, ERVK, ERVL, ERVL-MaLR}` — reproduces the upstream canonical set (693,078 loci / 550 subfamilies on chr1-22,X,Y; the 720,871 figure includes alt/fix/random contigs); override `erv_families` to change |
+| ERV definition | python 3.10 | `repFamily ∈ {ERV1, ERVK, ERVL, ERVL-MaLR, ERV1?, ERVL?}` — the two `?` families add the five uncertain-family dictionary names (LTR103_Mam, LTR103b_Mam, LTR55, LTR87, LTR89) and reproduce the upstream canonical primary-assembly set (693,078 loci / 550 subfamilies on chr1-22,X,Y; ltr 594,425 + internal 98,653); override `erv_families` to change |
 | ERVmap | STAR 2.7.7a + bedtools 2.31.1 | see below |
 | assign | telescope 1.0.3 (+ samtools 1.18) | `--max_iter 200 --theta_prior 200000 --ncpu 1` on a name-collated BAM |
 | TEcount | TEtranscripts 2.2.3 | `--sortByPos --format BAM --mode multi --GTF <gene_gtf> --TE <te_exon_gtf>` |
@@ -221,9 +227,14 @@ Intentional porting decisions:
   upstream `cohort` column. One capability is not reproduced: upstream could
   point a sample at an existing BAM instead of FASTQ; here every sample is
   aligned from FASTQ (no BAM integrity check).
-- **ERV definition by family** instead of a shipped 550-subfamily dictionary;
-  equivalent locus set on the standard hg38 rmsk (693,078 loci / 550
-  subfamilies; see Tools table). Override `erv_families` to change.
+- **ERV definition by family** instead of a shipped 550-subfamily dictionary.
+  The four certain families plus `ERV1?`/`ERVL?` reproduce that dictionary's
+  set on the standard hg38 rmsk (693,078 loci / 550 subfamilies on
+  chr1-22,X,Y; see Tools table). The extra `?`-family names outside the
+  dictionary have no primary copies, so the default `chroms` filter keeps it
+  exact; upstream's historical 720,871 all-contig figure comes from its
+  earlier GTF-based build, not this rmsk filter. Override `erv_families` to
+  change.
 - **Provirus→subfamily by max-overlap** (`annotation::ervmap_annotate`) instead
   of the source's private `int_model` catalog. Sufficient for subfamily-level
   evidence; not a substitute for curated provirus models.
@@ -309,7 +320,21 @@ notices only) and 0 errors / 15 warnings on 0.35.0 (5 shell-idiom, 4 when-gated
 consumer, 4 pe/se output-collision, 2 not-yet-built STAR-index sentinel
 notices; 25 info). `test/run.sh` additionally executes the annotation,
 SQuIRE-clean and ERVmap-annotation scripts against the fixtures and runs the
-focused aggregation schema test in `test/test_aggregate.py`.
+focused aggregation-schema and ERV-family-filter tests (`test/test_aggregate.py`,
+`test/test_family_filter.py`).
+
+The default family string was re-verified against the 5,683,690-row UCSC hg38
+rmsk dump:
+
+```bash
+python3 -I scripts/build_locus_from_rmsk.py hg38_rmsk.txt \
+  "ERV1,ERVK,ERVL,ERVL-MaLR,ERV1?,ERVL?" - map.tsv - '^chr([0-9]+|X|Y)$'
+```
+
+This yields 693,078 loci / 550 subfamilies (ltr 594,425 + internal 98,653); the
+four certain families alone yield 689,691 / 545. The five added subfamilies are
+LTR103_Mam and LTR103b_Mam (`ERV1?`) plus LTR55, LTR87 and LTR89 (`ERVL?`),
+which account for the 3,387-locus difference.
 
 **The full DAG has not been run end-to-end in this repository.** `metadata.json`
 records `rating: dry-run-verified`, which is the accurate description: no cohort
