@@ -61,6 +61,9 @@ star_index_dir = "test/fixtures/reference/STAR_index"
 # The non-dictionary ERV1?/ERVL? names (EUTREP15, Eutr10, LTR89B) have no
 # primary-assembly copies, so the default `chroms` regex keeps this exact.
 erv_families = "ERV1,ERVK,ERVL,ERVL-MaLR,ERV1?,ERVL?"
+# Chromosome regex for the RepeatMasker annotation builds: keep the primary
+# assembly (chr1-22,X,Y) and drop alt/fix/random/chrUn fragments. The ERVmap
+# BED has its own contig guard in annotation::ervmap_bed_sorted.
 chroms = "^chr([0-9]+|X|Y)$"
 
 # --- fastp (parameters inherited from the TCASIA-aligned alignment stage) ---
@@ -91,12 +94,15 @@ telescope_max_iter = 200
 # source value; telescope 1.0.3 takes an integer ("equivalent to adding n
 # non-unique reads")
 telescope_theta_prior = 200000
+# 1 on purpose: >1 uses telescope's parallel loader, which needs an indexed
+# BAM; the workflow passes a name-collated BAM (see modules/telescope.oxoflow).
 telescope_ncpu = 1
 
 # --- SQuIRE ---
 # 36 is the source default and the value hard-coded in the rerun scripts
 # (`squire Count --read_length 36`); set it to your actual read length otherwise.
 squire_read_length = 36
+# Genome build label passed to `squire Count --build`; hg38 for this workflow.
 squire_build = "hg38"
 # "on" patches a private copy of SQuIRE's Count.py once, because the stock
 # version raises ZeroDivisionError on samples whose reads are all uniquely
