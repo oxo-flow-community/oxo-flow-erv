@@ -75,21 +75,23 @@ cd oxo-flow-erv
 - **Compute**: up to 10 threads / 32 GB per STAR rule; conda/mamba at runtime
   for the pinned `envs/*.yaml`
 
-**SQuIRE needs one extra step.** Its bioconda recipe requires `r-base 3.4.1`,
-which needs `icu 54` — no longer published — so `conda install squire` cannot
-solve on any machine. `envs/squire.yaml` therefore pins only the runtime
-dependencies (python 2.7, bedtools 2.25.0, samtools, stringtie, pyfaidx, six);
-install the package itself once:
+**SQuIRE is pip-installed from source.** Its bioconda recipe requires
+`r-base 3.4.1`, which needs `icu 54` — no longer published — so
+`conda install squire` cannot solve on any machine. `envs/squire.yaml` pins
+the runtime dependencies (python 2.7, bedtools 2.25.0, samtools, stringtie,
+pyfaidx, six) and installs SQuIRE through pip from the upstream commit the
+bioconda 0.9.9.92 package was built from (`885bf4d`), so `conda env create`
+alone produces a complete environment. For an environment created without the
+pip section, `scripts/install_squire.sh` installs the same noarch package:
 
 ```bash
-conda env create -f envs/squire.yaml -p /path/to/env
 bash scripts/install_squire.sh /path/to/env
 ```
 
 (If oxo-flow created the environment, point the script at that prefix —
-`oxo-flow env list` prints it.) The workflow raises `ZeroDivisionError` without
-this step, because stock `Count.py` crashes on samples whose reads are all
-uniquely mapped; that bug is patched at run time by `squire_patch = "on"`.
+`oxo-flow env list` prints it.) Stock `Count.py` crashes with
+`ZeroDivisionError` on samples whose reads are all uniquely mapped; that bug
+is patched at run time by `squire_patch = "on"`.
 
 A tiny synthetic kit ships in `test/fixtures` (20 kb genome, 3 genes, 10 ERV
 fragments, 4 proviruses, 2 samples in 2 groups) so a fresh clone validates and

@@ -10,6 +10,9 @@
 # The package is noarch and pure Python (Count.py only uses the standard
 # library), and conda's own `install` step is unreliable on some hosts (a
 # libmamba plugin error), so unpack the package directly into the prefix.
+# envs/squire.yaml now also pip-installs the same upstream commit (885bf4d)
+# during `conda env create`; this script remains the fallback for prefixes
+# created without that pip step.
 #
 # Usage:
 #   bash scripts/install_squire.sh <env-prefix>
