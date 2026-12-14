@@ -61,7 +61,7 @@ if [ "{config.squire_patch}" = "on" ]; then
     if [ ! -s "$PATCH/squire/Count.py" ]; then
         SRC=$(python -c "import squire,os;print(os.path.dirname(squire.__file__))")
         T="$PATCH.tmp.$$"
-        rm -rf "$T" && mkdir -p "$T"
+        rm -rf "$T" && mkdir -p "$T" "$PATCH"
         cp -a "$SRC" "$T/squire"
         sed -i 's/FNR==NR/FILENAME==ARGV[1]/g' "$T/squire/Count.py"
         grep -q 'FILENAME==ARGV' "$T/squire/Count.py"
