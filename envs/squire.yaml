@@ -13,9 +13,14 @@ dependencies:
   - stringtie
   - pyfaidx=0.5.9
   - six
-  # SQuIRE itself is deliberately not listed.
-  # Its bioconda recipe requires r-base 3.4.1, which needs icu 54 -- a package
-  # that is no longer published -- so `conda install squire` cannot solve for
-  # anyone. The package is noarch and pure Python; install it with --no-deps
-  # once this environment exists:
-  #   bash scripts/install_squire.sh <env-prefix>
+  # SQuIRE is deliberately not a conda dependency: its bioconda recipe requires
+  # r-base 3.4.1, which needs icu 54 -- a package that is no longer published --
+  # so `conda install squire` cannot solve for anyone. The package is pure
+  # Python; install the same upstream commit the bioconda 0.9.9.92 noarch
+  # package (885bf4d) was built from via pip so `conda env create` produces a
+  # complete environment (env-prebuild only creates from the spec).
+  - pip=20.0.2
+  - pip:
+      - git+https://github.com/wyang17/SQuIRE.git@885bf4d39cdb98c13036a9019bad12c52f4fd790
+  # scripts/install_squire.sh remains as a manual fallback for environments
+  # created without the pip section (e.g. pre-existing prefixes).

@@ -4,5 +4,9 @@ channels:
   - bioconda
 dependencies:
   - telescope=1.0.3
+  # telescope 1.0.3 still calls np.int in its likelihood model; numpy dropped
+  # that alias in 1.24 (AttributeError: module 'numpy' has no attribute 'int').
+  # Pin the 1.23 era (py310 build) instead of letting the solver pick 1.26.
+  - numpy=1.23.5
   # samtools collate runs in the same job (same build as the source project)
   - samtools=1.18

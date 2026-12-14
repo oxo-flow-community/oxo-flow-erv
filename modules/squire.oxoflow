@@ -28,6 +28,9 @@ input = [
     "{config.out_dir}/bam/{group}/{sample}/{sample}.sorted.bam",
     "{config.out_dir}/annotation/squire_clean/hg38_all.bed",
     "{config.out_dir}/annotation/squire_clean/hg38_all_copies.txt",
+    # Count always reads a .gtf from --fetch_folder to quantify genes with
+    # Stringtie; stage config.gene_gtf there as <build>.gtf.
+    "{config.gene_gtf}",
 ]
 output = [
     "{config.out_dir}/squire/{group}/{sample}/{sample}_TEcounts.txt",
@@ -45,6 +48,7 @@ fi
 L={log}; mkdir -p {config.out_dir}/squire/{group}/{sample} {config.out_dir}/_tmp "${L%/*}" {config.out_dir}/reference
 mkdir -p {config.out_dir}/squire/{group}/{sample}/map
 ln -sfn "$(readlink -f {input[0]})" {config.out_dir}/squire/{group}/{sample}/map/{sample}.bam
+ln -sfn "$(readlink -f {config.gene_gtf})" {config.out_dir}/reference/{config.squire_build}.gtf
 # Stock Count.py separates unique from multi-mapping reads with
 #   awk 'FNR==NR{a[$4]++;next}!a[$4]{print $0}' dupe first
 # When dupe is empty (all reads uniquely mapped, or no pair within 500 bp),

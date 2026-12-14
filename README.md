@@ -75,21 +75,23 @@ cd oxo-flow-erv
 - **Compute**: up to 10 threads / 32 GB per STAR rule; conda/mamba at runtime
   for the pinned `envs/*.yaml`
 
-**SQuIRE needs one extra step.** Its bioconda recipe requires `r-base 3.4.1`,
-which needs `icu 54` — no longer published — so `conda install squire` cannot
-solve on any machine. `envs/squire.yaml` therefore pins only the runtime
-dependencies (python 2.7, bedtools 2.25.0, samtools, stringtie, pyfaidx, six);
-install the package itself once:
+**SQuIRE is pip-installed from source.** Its bioconda recipe requires
+`r-base 3.4.1`, which needs `icu 54` — no longer published — so
+`conda install squire` cannot solve on any machine. `envs/squire.yaml` pins
+the runtime dependencies (python 2.7, bedtools 2.25.0, samtools, stringtie,
+pyfaidx, six) and installs SQuIRE through pip from the upstream commit the
+bioconda 0.9.9.92 package was built from (`885bf4d`), so `conda env create`
+alone produces a complete environment. For an environment created without the
+pip section, `scripts/install_squire.sh` installs the same noarch package:
 
 ```bash
-conda env create -f envs/squire.yaml -p /path/to/env
 bash scripts/install_squire.sh /path/to/env
 ```
 
 (If oxo-flow created the environment, point the script at that prefix —
-`oxo-flow env list` prints it.) The workflow raises `ZeroDivisionError` without
-this step, because stock `Count.py` crashes on samples whose reads are all
-uniquely mapped; that bug is patched at run time by `squire_patch = "on"`.
+`oxo-flow env list` prints it.) Stock `Count.py` crashes with
+`ZeroDivisionError` on samples whose reads are all uniquely mapped; that bug
+is patched at run time by `squire_patch = "on"`.
 
 A tiny synthetic kit ships in `test/fixtures` (20 kb genome, 3 genes, 10 ERV
 fragments, 4 proviruses, 2 samples in 2 groups) so a fresh clone validates and
@@ -185,7 +187,7 @@ Versions are pinned in `envs/*.yaml` (conda-forge + bioconda).
 | ERVmap | STAR 2.7.7a + bedtools 2.31.1 | see below |
 | assign | telescope 1.0.3 (+ samtools 1.18) | `--max_iter 200 --theta_prior 200000 --ncpu 1` on a name-collated BAM |
 | TEcount | TEtranscripts 2.2.3 | `--sortByPos --format BAM --mode multi --GTF <gene_gtf> --TE <te_exon_gtf>` |
-| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length 36` on the pipeline BAM over `annotation/squire_clean`, built by `annotation::squire_clean_folder` from the full repeat map rather than native `Build` (Map is not in the DAG); `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
+| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length 36` on the pipeline BAM over `annotation/squire_clean`, built by `annotation::squire_clean_folder` from the full repeat map rather than native `Build` (Map is not in the DAG); the rule stages `config.gene_gtf` as `reference/<build>.gtf` for Count's Stringtie gene quantification; `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
 | aggregate | python 3.10 | per-sample long tables merged per cohort; output column `cohort`, matching upstream |
 
 ## ERVmap: how it's run and pitfalls handled
