@@ -29,8 +29,9 @@ log = "{config.out_dir}/logs/tetranscripts/{group}/{sample}.log"
 shell = """
 set -eo pipefail
 OUT=$(readlink -f {config.out_dir})
-LOG=$(readlink -f {log})
-mkdir -p "$OUT/tetranscripts/{group}/{sample}" "$OUT/_tmp" "${LOG%/*}"
+L={log}
+mkdir -p "$OUT/tetranscripts/{group}/{sample}" "$OUT/_tmp" "${L%/*}"
+LOG=$(readlink -f "$L")
 TMP=$OUT/_tmp/{sample}.tecount
 rm -rf "$TMP" && mkdir -p "$TMP"
 BAM=$(readlink -f {input[0]})
