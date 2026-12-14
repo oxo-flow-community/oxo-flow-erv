@@ -126,34 +126,42 @@ Primary outputs:
 {out_dir}/aggregate/erv_subfamily_evidence.tsv.gz          cohort,subfamily,...
 ```
 
+The long table keeps upstream's output semantics: `region_type` is empty for
+ERVmap locus rows (a provirus id carries no LTR/internal suffix), and
+zero-count rows from Telescope, SQuIRE and ERVmap are kept. TEcount's zero rows
+are omitted, as in upstream's `aggregate_expression.py`; `min_count` filters
+only the evidence table, never the long table.
+
 ## Fidelity
 
-Ported at upstream `main@77cf1ec` (12 commits after the original `main@02ae748`
-pin). The audit found no ported command that needed changing: `-O`, the SQuIRE
-runtime patch and the four-tool long/QC/subfamily products were already present.
-The one output-schema gap — the aggregation column was named `group` — is fixed
-here to match upstream's `cohort`.
+Ported at upstream `main@9075e96` (15 commits after the original `main@02ae748`
+pin). The three commits after the previous pin — `8c313db` (config/preflight),
+`9dee9fb` (excluded external-counts import) and `9075e96` (docs) — changed no
+ported rule. `-O` (upstream `44a6673`), the SQuIRE runtime patch and the
+four-tool long/QC/subfamily products were already present. The one
+output-schema gap — the aggregation column was named `group` — is fixed here to
+match upstream's `cohort`.
 
 | Upstream rule (Snakemake) | oxo-flow rule | Tool (version) | Notes |
 |---|---|---|---|
 | `fastp` | `alignment::fastp_pe` / `fastp_se` | fastp 0.23.4 | same flags; the port splits paired/single-end and gates on `layout` (upstream branches on `fq2`) |
 | `star_align` | `alignment::star_align_pe` / `star_align_se` | STAR 2.7.7a | same flags; upstream pins `--limitBAMsortRAM` (~39 GB), the port passes it only when `star_limit_bam_sort_ram > 0` |
 | `samtools_sort` | `alignment::samtools_sort` | samtools 1.15 | same `sort -m 2G` + index in one rule |
-| `gene_counts` | `alignment::featurecounts_pe` / `featurecounts_se` | subread 2.0.1 | same flags incl. `-O` (upstream `44a6673`); `-p` only for paired-end, `-s 0` explicit |
+| `gene_counts` | `alignment::featurecounts_pe` / `featurecounts_se` | subread 2.0.1 | same flags incl. `-O` (upstream `44a6673`; a read counts for every gene it overlaps); `-p` only for paired-end, `-s 0` explicit |
 | `build_locus_gtf` | `annotation::build_locus_gtf` | python 3.10 | family filter instead of the 550-name dictionary (see Deviations); one rmsk fragment = one locus |
 | `build_full_locus_map` | `annotation::build_full_locus_map` | python 3.10 | identical |
-| `squire_clean_folder` | `annotation::squire_clean_folder` | python 3.10 | identical |
+| `squire_clean_folder` | `annotation::squire_clean_folder` | python 3.10 | identical clean_folder written from the unfiltered repeat map, not SQuIRE's native `Build` output |
 | `annotation_check` | — | — | diagnostic overlap report over the private provirus GTF; not ported (the port does not depend on that GTF) |
 | `ervmap_import` | `ervmap::ervmap_normalize` | python 3.10 | port computes ERVmap instead of importing; same normalized provirus table with subfamily |
 | `ervmap_provirus_map` | `annotation::ervmap_annotate` | python 3.10 | max-overlap assignment to rmsk fragments instead of the private `int_model` catalog |
 | — (new) | `annotation::ervmap_bed_sorted` | bedtools 2.31.1 | contig-name guard + BED sort into BAM order |
-| `telescope_assign` | `telescope::telescope_assign` | telescope 1.0.3 + samtools 1.18 | identical command |
+| `telescope_assign` | `telescope::telescope_assign` | telescope 1.0.3 + samtools 1.18 | identical command; `--attribute` is not passed (its default `locus` equals `gene_id`) |
 | `tetranscripts_locus` | `tetranscripts::tetranscripts_count` | TEtranscripts 2.2.3 | identical command |
-| `squire_count` | `squire::squire_count` | SQuIRE 0.9.9.92 | same `Count` call on the same clean_folder; conda instead of the container; `squire_patch` mirrors the shipped upstream patch (`6adb30e`) |
+| `squire_count` | `squire::squire_count` | SQuIRE 0.9.9.92 | same `Count` call on `annotation/squire_clean`; conda instead of the container; `squire_patch` mirrors the shipped upstream patch (`6adb30e`) |
 | `aggregate_shard` + `aggregate_expression` | `aggregate::aggregate_sample` + `merge_aggregate` | python 3.10 | port shards per sample (finer than the upstream per-cohort shard), then merges; both write the upstream `cohort` column |
-| `export_standard` | — | — | excluded; the unified long table is the deliverable. Upstream's Telescope subfamily CSV (`73fbced`) matches the telescope subfamily rows already present in that long table |
+| `export_standard` | — | — | excluded; upstream writes seven standard CSVs (including `telescope_subf_standard.csv`, `73fbced`), while the unified long table is the deliverable here; its telescope subfamily rows already carry the same sums |
 | `merge_gene_counts` / `compute_gene_factors` | — | — | excluded; gene counts stay per sample. Upstream's per-cohort median-ratio factors (`3a153c2`) belong to this excluded layer |
-| `import_external_gene_counts` | — | — | excluded (needs precomputed cohort matrices) |
+| `import_external_gene_counts` | — | — | excluded (precomputed cohort matrices are out of scope). Upstream `9dee9fb` makes the importer fail on an unparseable cell; that hardening is not ported because this workflow ships no importer and never reads an external matrix |
 | `squire_map` | — | — | excluded (would rebuild a STAR index per sample) |
 | `rule all` | — (DAG targets) | — | every output above is a default target of the chained DAG |
 
@@ -166,12 +174,12 @@ Versions are pinned in `envs/*.yaml` (conda-forge + bioconda).
 | trim | fastp 0.23.4 | `--length_required 36 --qualified_quality_phred 20 --unqualified_percent_limit 40 --n_base_limit 5`; PE adds `--detect_adapter_for_pe` |
 | align | STAR 2.7.7a | `--outSAMunmapped Within --outFilterMismatchNmax 15 --outSAMattributes All --outFilterIntronMotifs RemoveNoncanonical --outSAMstrandField intronMotif --twopassMode Basic --quantMode GeneCounts --outSAMtype BAM Unsorted`; `--limitBAMsortRAM` only when `star_limit_bam_sort_ram > 0` |
 | sort/index | samtools 1.15 | `sort -m 2G` then `index` |
-| gene counts | subread 2.0.1 (featureCounts) | `-p` (PE only) `-O -s 0 -t exon -g gene_id` (unstranded, to match the TCASIA matrices) |
-| ERV definition | python 3.10 | `repFamily ∈ {ERV1, ERVK, ERVL, ERVL-MaLR}` — reproduces the upstream canonical set (693,078 loci / 550 subfamilies on chr1-22,X,Y); override `erv_families` to change |
+| gene counts | subread 2.0.1 (featureCounts) | `-p` (PE only) `-O -s 0 -t exon -g gene_id` (unstranded, to match the TCASIA matrices; `-O` counts a read for every gene it overlaps) |
+| ERV definition | python 3.10 | `repFamily ∈ {ERV1, ERVK, ERVL, ERVL-MaLR}` — reproduces the upstream canonical set (693,078 loci / 550 subfamilies on chr1-22,X,Y; the 720,871 figure includes alt/fix/random contigs); override `erv_families` to change |
 | ERVmap | STAR 2.7.7a + bedtools 2.31.1 | see below |
 | assign | telescope 1.0.3 (+ samtools 1.18) | `--max_iter 200 --theta_prior 200000 --ncpu 1` on a name-collated BAM |
 | TEcount | TEtranscripts 2.2.3 | `--sortByPos --format BAM --mode multi --GTF <gene_gtf> --TE <te_exon_gtf>` |
-| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length 36` on the pipeline BAM over the full-TE clean_folder (Map is not in the DAG); `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
+| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length 36` on the pipeline BAM over `annotation/squire_clean`, built by `annotation::squire_clean_folder` from the full repeat map rather than native `Build` (Map is not in the DAG); `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
 | aggregate | python 3.10 | per-sample long tables merged per cohort; output column `cohort`, matching upstream |
 
 ## ERVmap: how it's run and pitfalls handled
@@ -224,18 +232,33 @@ Intentional porting decisions:
 - **SQuIRE Map is not in the DAG** (would rebuild a STAR index per sample).
 - **Not ported**: `merge_gene_counts` / `compute_gene_factors` / external gene
   counts import (gene counts stay per sample), and `export_standard` (the
-  unified long table is the deliverable). These are listed in
+  unified long table is the deliverable; upstream writes seven standard CSVs,
+  including `telescope_subf_standard.csv`). These are listed in
   `metadata.json` `excluded`. Upstream's 2026-12 refresh moved
   `compute_gene_factors` to a per-cohort median-ratio estimator and re-pointed
   its paths at a canonical ERV-data release; both are inside this excluded
-  layer / its host deployment and do not affect the port.
+  layer / its host deployment and do not affect the port. `9dee9fb` makes
+  `import_external_gene_counts.py` fail on an unparseable cell instead of
+  dropping it; that hardening is not ported because precomputed external
+  matrices are out of scope and the importer is not shipped.
 - **Upstream preflight is deployment-specific**: `preflight.py` + `run.sh`
   inspect sample-sheet BAMs (BGZF EOF, STAR shards), temp roots, stale locks
-  and free space before launching. The port is FASTQ + conda: `oxo-flow
-  validate` / `dry-run` and `test/run.sh` check config, plan and fixture
-  consistency up front, and reads are plain files under `reads_dir`, so the BAM
-  integrity checks have no equivalent. The ERVmap BED contig guard remains the
+  and free space before launching, and `8c313db` adds a warning when raw
+  ERVmap results have no normalised table or a shard predates its inputs. The
+  port is FASTQ + conda: `oxo-flow validate` / `dry-run` and `test/run.sh`
+  check config, plan and fixture consistency up front, and reads are plain
+  files under `reads_dir`, so the BAM-integrity checks have no equivalent. The
+  ERVmap failure mode is prevented structurally instead: `aggregate_sample`
+  declares `{sample}.locus.tsv` as an input, aggregation is per sample (no
+  stale cohort shards), and `merge_expression.py` exits non-zero when an
+  expected tool output is missing. The ERVmap BED contig guard remains the
   dataset-level check this port needs.
+- **Upstream's `paths:` fail-fast has no port target**: `8c313db` makes the
+  config's `paths:` block optional, derives references from `refdir`, falls
+  back to PATH for binaries and raises one error listing absent entries. The
+  port has an explicit config schema, no `refdir` or binary-directory keys and
+  conda environments, so there is nothing to derive; `oxo-flow validate` is
+  the equivalent early check and names a missing input file before execution.
 - **Container binds and tmpfs sharding have no port equivalent**: upstream
   derives Apptainer read-only binds from the BAM trees, binds symlinked release
   directories read-write, reserves tmpfs as a tunable multiple of BAM size, and
@@ -309,8 +332,8 @@ four. Two consequences are now guarded rather than silent:
 
 Ported from [SunPast/ERV-pipeline](https://github.com/SunPast/ERV-pipeline)
 (Snakemake, MIT), pinned at commit
-`77cf1ece9e2692438df0b9465dc07f25144fdf04` (`main@77cf1ec`; last audited
-2026-12-12). The upstream project aligned its FASTQ stage with
+`9075e96d3dbc285b778315ff23ad0db82893b55e` (`main@9075e96`; last audited
+2026-12-14). The upstream project aligned its FASTQ stage with
 `OncoHarmony-Network/TCASIA_pipeline` and took its ERV annotation from the UCSC
 RepeatMasker table. Attribution in `NOTICE.md`; the upstream license is in
 `LICENSE.upstream`. Method citations are in `NOTICE.md`.
