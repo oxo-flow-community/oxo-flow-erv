@@ -58,6 +58,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.align.log"
 shell = """
+set -eo pipefail
 L={log}; mkdir -p {config.out_dir}/ervmap/{group}/{sample} "${L%/*}"
 RAM={config.ervmap_limit_bam_sort_ram}
 RAM_ARG=""
@@ -99,6 +100,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.align.log"
 shell = """
+set -eo pipefail
 L={log}; mkdir -p {config.out_dir}/ervmap/{group}/{sample} "${L%/*}"
 RAM={config.ervmap_limit_bam_sort_ram}
 RAM_ARG=""
@@ -136,6 +138,7 @@ input = [
 output = ["{config.out_dir}/ervmap/{group}/{sample}/{sample}ERVresults.txt"]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.count.log"
 shell = """
+set -eo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 bedtools coverage -nonamecheck -a {input[1]} -b {input[0]} -counts -sorted \
     > {output[0]} 2> {log}

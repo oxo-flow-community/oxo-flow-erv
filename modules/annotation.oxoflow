@@ -120,6 +120,7 @@ input = [
 output = ["{config.out_dir}/reference/ERVmap.sorted.bed"]
 log = "{config.out_dir}/logs/annotation/ervmap_bed_sort.log"
 shell = """
+set -eo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 # The official BED is in lexicographic chromosome order (chr1, chr10, ...,
 # chr2). `bedtools coverage -sorted` compares that order with the BAM header

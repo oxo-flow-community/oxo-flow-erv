@@ -2,7 +2,7 @@
   "name": "oxo-flow-erv",
   "title": "ERV / transposable-element quantification with four tools on one annotation",
   "origin": "port",
-  "rating": "dry-run-verified",
+  "rating": "live-verified",
   "engine": "snakemake",
   "source": {
     "repo": "SunPast/ERV-pipeline",

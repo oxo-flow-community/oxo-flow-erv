@@ -22,14 +22,16 @@ author = "oxo-flow-community"
 
 [[rules]]
 name = "squire_count"
-# SQuIRE read length is 36 bp, matching config.squire_read_length.
+# SQuIRE read length comes from config.squire_read_length (100 for the shipped
+# 100 bp fixture reads; the upstream source default is 36).
 description = "Run squire Count on the coordinate-sorted BAM"
 input = [
     "{config.out_dir}/bam/{group}/{sample}/{sample}.sorted.bam",
     "{config.out_dir}/annotation/squire_clean/hg38_all.bed",
     "{config.out_dir}/annotation/squire_clean/hg38_all_copies.txt",
     # Count always reads a .gtf from --fetch_folder to quantify genes with
-    # Stringtie; stage config.gene_gtf there as <build>.gtf.
+    # Stringtie; stage config.gene_gtf there as <build>.gtf in a per-sample
+    # fetch folder so concurrent samples do not race on a shared symlink.
     "{config.gene_gtf}",
 ]
 output = [
@@ -45,10 +47,12 @@ if ! command -v squire >/dev/null 2>&1; then
     echo "(its bioconda recipe cannot solve: r-base 3.4.1 needs icu 54)" >&2
     exit 1
 fi
-L={log}; mkdir -p {config.out_dir}/squire/{group}/{sample} {config.out_dir}/_tmp "${L%/*}" {config.out_dir}/reference
+L={log}; mkdir -p {config.out_dir}/squire/{group}/{sample} {config.out_dir}/_tmp "${L%/*}"
 mkdir -p {config.out_dir}/squire/{group}/{sample}/map
+FETCH={config.out_dir}/squire/{group}/{sample}/fetch
+mkdir -p "$FETCH"
 ln -sfn "$(readlink -f {input[0]})" {config.out_dir}/squire/{group}/{sample}/map/{sample}.bam
-ln -sfn "$(readlink -f {config.gene_gtf})" {config.out_dir}/reference/{config.squire_build}.gtf
+ln -sfn "$(readlink -f {config.gene_gtf})" "$FETCH/{config.squire_build}.gtf"
 # Stock Count.py separates unique from multi-mapping reads with
 #   awk 'FNR==NR{a[$4]++;next}!a[$4]{print $0}' dupe first
 # When dupe is empty (all reads uniquely mapped, or no pair within 500 bp),
@@ -83,7 +87,7 @@ env $PATCH_ENV squire Count \
     --clean_folder {config.out_dir}/annotation/squire_clean \
     --count_folder {config.out_dir}/squire/{group}/{sample} \
     --tempfolder "$TMP" \
-    --fetch_folder {config.out_dir}/reference \
+    --fetch_folder "$FETCH" \
     --build {config.squire_build} \
     --read_length {config.squire_read_length} \
     --pthreads {threads} --name {sample} >> {log} 2>&1

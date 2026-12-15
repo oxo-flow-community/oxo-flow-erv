@@ -47,6 +47,7 @@ grep -q "fastp_pe.*\[skip" /tmp/oxo-erv-dryrun-se-$$.txt
 echo "==> debug: expanded commands contain no literal placeholders"
 OUT=$("$OXO" debug main.oxoflow 2>&1)
 grep -q '{sample}' <<<"$OUT" && { echo "unexpanded {sample} in debug output"; exit 1; } || true
+grep -q '{group}' <<<"$OUT" && { echo "unexpanded {group} in debug output"; exit 1; } || true
 grep -q '{config\.' <<<"$OUT" && { echo "unexpanded {config.*} in debug output"; exit 1; } || true
 
 echo "==> the sample group is materialised as a directory level"
@@ -78,5 +79,8 @@ python3 test/test_family_filter.py
 
 echo "==> aggregation schema (cohort column, per-cohort products)"
 python3 test/test_aggregate.py
+
+echo "==> workflow hygiene (group-scoped scratch, read length, strict shells, metadata)"
+python3 test/test_workflow_hygiene.py
 
 echo "PASS"
