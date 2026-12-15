@@ -93,6 +93,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/star/{group}/{sample}.log"
 shell = """
+set -eo pipefail
 L={log}; mkdir -p {config.out_dir}/star/{group}/{sample} "${L%/*}"
 RAM={config.star_limit_bam_sort_ram}
 RAM_ARG=""
@@ -136,6 +137,7 @@ output = [
 ]
 log = "{config.out_dir}/logs/star/{group}/{sample}.log"
 shell = """
+set -eo pipefail
 L={log}; mkdir -p {config.out_dir}/star/{group}/{sample} "${L%/*}"
 RAM={config.star_limit_bam_sort_ram}
 RAM_ARG=""

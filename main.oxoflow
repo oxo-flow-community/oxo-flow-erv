@@ -99,9 +99,11 @@ telescope_theta_prior = 200000
 telescope_ncpu = 1
 
 # --- SQuIRE ---
-# 36 is the source default and the value hard-coded in the rerun scripts
-# (`squire Count --read_length 36`); set it to your actual read length otherwise.
-squire_read_length = 36
+# 100 matches the 100 bp reads in the shipped test/fixtures/raw kit, so the
+# default config, test/run.sh and the bench run are exact for the fixtures.
+# The upstream source default (and `squire Count --read_length 36` in its rerun
+# scripts) is 36; set this to your actual read length for a production run.
+squire_read_length = 100
 # Genome build label passed to `squire Count --build`; hg38 for this workflow.
 squire_build = "hg38"
 # "on" patches a private copy of SQuIRE's Count.py once, because the stock

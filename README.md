@@ -187,7 +187,7 @@ Versions are pinned in `envs/*.yaml` (conda-forge + bioconda).
 | ERVmap | STAR 2.7.7a + bedtools 2.31.1 | see below |
 | assign | telescope 1.0.3 (+ samtools 1.18) | `--max_iter 200 --theta_prior 200000 --ncpu 1` on a name-collated BAM |
 | TEcount | TEtranscripts 2.2.3 | `--sortByPos --format BAM --mode multi --GTF <gene_gtf> --TE <te_exon_gtf>` |
-| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length 36` on the pipeline BAM over `annotation/squire_clean`, built by `annotation::squire_clean_folder` from the full repeat map rather than native `Build` (Map is not in the DAG); the rule stages `config.gene_gtf` as `reference/<build>.gtf` for Count's Stringtie gene quantification; `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
+| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length {config.squire_read_length}` (100 in the shipped fixture config; upstream source default 36) on the pipeline BAM over `annotation/squire_clean`, built by `annotation::squire_clean_folder` from the full repeat map rather than native `Build` (Map is not in the DAG); the rule stages `config.gene_gtf` as `<out_dir>/squire/{group}/{sample}/fetch/<build>.gtf` for Count's Stringtie gene quantification; `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
 | aggregate | python 3.10 | per-sample long tables merged per cohort; output column `cohort`, matching upstream |
 
 ## ERVmap: how it's run and pitfalls handled
@@ -289,10 +289,15 @@ Two defaults worth knowing:
   floor; it affects only `erv_subfamily_evidence.tsv`, never the per-sample
   counts. The upstream analysis compared raw counts with no threshold, so set
   `min_count = 1` to reproduce it literally.
-- `squire_read_length = 36` — matches the source default and the `--read_length
-  36` hard-coded in the rerun scripts. Set it to your actual read length
-  otherwise. SQuIRE uses it only to scale its own gene counts
-  (`coverage*length/read_length`), not the TE counts.
+- `squire_read_length = 100` — matches the 100 bp reads in the shipped
+  `test/fixtures/raw` kit, so the default config, `test/run.sh` and the bench
+  run are exact for the fixtures. The upstream source default (and the
+  `--read_length 36` hard-coded in its rerun scripts) is 36; set this to your
+  actual read length for a production run. The bench profile
+  (`profiles/bench-slurm.toml`) only configures the Slurm backend and does not
+  override this key, so it inherits the 100 bp fixture value. SQuIRE uses this
+  only to scale its own gene counts (`coverage*length/read_length`), not the TE
+  counts.
 - **Strandedness is not a config key.** `TEcount` runs without `--stranded`
   (tool default `no`) and `featureCounts` with a hard-coded `-s 0`, which
   matches the unstranded libraries this pipeline was compared on. A dUTP library
@@ -318,12 +323,16 @@ downstream from the per-sample rows of the long table.
 
 `oxo-flow validate` / `lint` / `dry-run` (paired- and single-end) pass. Warning
 counts depend on the engine: 0 errors / 8 warnings on 0.13.1 (shell-idiom
-notices only) and 0 errors / 15 warnings on 0.35.0 (5 shell-idiom, 4 when-gated
-consumer, 4 pe/se output-collision, 2 not-yet-built STAR-index sentinel
-notices; 25 info). `test/run.sh` additionally executes the annotation,
-SQuIRE-clean and ERVmap-annotation scripts against the fixtures and runs the
-focused aggregation-schema and ERV-family-filter tests (`test/test_aggregate.py`,
-`test/test_family_filter.py`).
+notices only) and 0 errors / 13 warnings on 0.35.1 with the fixture STAR index
+present (5 shell-idiom, 4 when-gated consumer, 4 pe/se output-collision; 25
+info); a fresh clone without the built STAR index adds the 2 sentinel notices
+for 15 warnings (same total as 0.35.0). `test/run.sh` additionally executes the
+annotation, SQuIRE-clean and ERVmap-annotation scripts against the fixtures and
+runs the focused aggregation-schema and ERV-family-filter tests
+(`test/test_aggregate.py`, `test/test_family_filter.py`) plus offline workflow
+hygiene checks (`test/test_workflow_hygiene.py`: group-scoped scratch paths,
+SQuIRE read-length/fixture consistency, per-sample fetch folder, strict shell
+modes, and metadata/README consistency).
 
 The default family string was re-verified against the 5,683,690-row UCSC hg38
 rmsk dump:
@@ -338,22 +347,38 @@ four certain families alone yield 689,691 / 545. The five added subfamilies are
 LTR103_Mam and LTR103b_Mam (`ERV1?`) plus LTR55, LTR87 and LTR89 (`ERVL?`),
 which account for the 3,387-locus difference.
 
-**The full DAG has not been run end-to-end in this repository.** `metadata.json`
-records `rating: dry-run-verified`, which is the accurate description: no cohort
-has gone through alignment, four-tool quantification and aggregation here. The
-last recorded execution (`.oxo-flow/checkpoint.json`) stopped with
-`squire::squire_count_*` failing, so the `results/aggregate/*` tables in the
-working tree came from a manual run of the scripts and contain three tools, not
-four. Two consequences are now guarded rather than silent:
+**Live verification (community bench, 2026-12-15).** A full default-config
+(paired-end) run was executed end-to-end on the bench host at commit
+`5f13a5bbfa5cc4cb5630a83d7abf1d70c60d6f77` with engine 0.35.1 and the
+`bench-slurm` profile: the resolved DAG has 37 rules, 29 Slurm jobs were
+submitted, and all succeeded with exit code 0. Both fixture cohorts
+(`cohort_a/sample_01`, `cohort_b/sample_02`) went through alignment, all four
+quantification tools (ERVmap, Telescope, TEtranscripts and SQuIRE with
+`squire_patch = "on"`), featureCounts gene counts and the aggregation layer.
+Every tool produced positive counts for both cohorts (the fixture is tiny, so
+the QC flags are `LOW_COUNTS`, not `ZERO_COUNTS`). The surface-bound evidence
+pair is
+`evidence/oxo-flow-erv/evidence/live/1-70c3c78ffc67a00a1f8bb1282fbd60c6ede0f7a86b70e317c81a2291ef878a7d.json`
+on the site's `evidence` branch; `metadata.json` records `rating:
+live-verified`.
 
-- `merge_expression.py` takes the expected tool list and exits non-zero when a
-  tool is absent for a sample or for the whole run, instead of writing an
-  `erv_subfamily_evidence.tsv` whose `n_tools_support` silently drops a tool
-  from the denominator.
-- the `squire_patch` mechanism (`modules/squire.oxoflow`) is still the same fix
-  as the source's `patch_squire.py` (`FNR==NR` → `FILENAME==ARGV[1]`), but the
-  claim that it was validated on a real BAM slice is not backed by any artifact
-  in this repository, so it is not made here.
+Scope and caveats: the live run covers the default paired-end path on the
+synthetic fixture kit. The single-end branch (`layout = "se"`) is
+validate/lint/dry-run verified but has not been live-run, and the synthetic
+fixture does not exercise hg38-scale resources. The earlier recorded failure at
+`squire::squire_count_*` and the manual three-tool aggregate tables predate this
+run and are superseded by the four-tool live evidence. This revision adds two
+follow-up fixes: TEcount's scratch directory is group-scoped
+(`_tmp/{group}.{sample}.tecount`) so duplicate sample names across cohorts
+cannot collide, and `squire_read_length` is 100 bp to match the fixture reads
+(the 2026-12-15 evidence run predates this read-length change, so the bench will
+re-test the new surface automatically when this commit is merged). The
+`merge_expression.py` expected-tool guard remains in place (it exits non-zero
+when a tool is absent for a sample or for the whole run, instead of writing an
+`erv_subfamily_evidence.tsv` whose `n_tools_support` silently drops a tool from
+the denominator), and the `squire_patch` mechanism is the same fix as the
+source's `patch_squire.py` (`FNR==NR` → `FILENAME==ARGV[1]`), exercised in the
+live bench run on the fixture BAMs (not on an hg38 BAM slice).
 
 ## Source
 

@@ -26,10 +26,10 @@ L1 = "L1__chr1_100_200_+"
 L2 = "L2-int__chr1_300_400_-"
 
 
-def write_tree(root):
+def write_tree(root, cohort=COHORT, sample=SAMPLE):
     """Create the minimal four-tool tree aggregate_expression.py reads."""
     root = Path(root)
-    (root / "annotation").mkdir(parents=True)
+    (root / "annotation").mkdir(parents=True, exist_ok=True)
     (root / "annotation" / "te_locus_map.tsv").write_text(
         "locus_id\tsubfamily\tfamily\trep_class\tregion_type\tchr\tstart\tend\tstrand\tmilli_div\n"
         f"{L1}\tL1\tERV1\tLTR\tltr\tchr1\t100\t200\t+\t50\n"
@@ -39,38 +39,38 @@ def write_tree(root):
         "ervmap_id\tsubfamily\nprov1\tL1\n"
     )
 
-    tel = root / "telescope" / COHORT / SAMPLE
+    tel = root / "telescope" / cohort / sample
     tel.mkdir(parents=True)
-    (tel / f"{SAMPLE}.report.tsv").write_text(
+    (tel / f"{sample}.report.tsv").write_text(
         "## RunInfo\n"
         "transcript\tlocus\tcount\n"
         f"{L1}\t{L1}\t10\n"
     )
 
-    tt = root / "tetranscripts" / COHORT / SAMPLE
+    tt = root / "tetranscripts" / cohort / sample
     tt.mkdir(parents=True)
-    (tt / f"{SAMPLE}.cntTable").write_text(
+    (tt / f"{sample}.cntTable").write_text(
         "Geneid\tSample\n"
         f'"{L2}:ERVK:LTR"\t4\n'
     )
 
-    sq = root / "squire" / COHORT / SAMPLE
+    sq = root / "squire" / cohort / sample
     sq.mkdir(parents=True)
     fields = [""] * 16
     fields[3] = f"chr1|100|200|L1:ERV1:LTR|50|+"
     fields[15] = "6"
-    (sq / f"{SAMPLE}_TEcounts.txt").write_text(
+    (sq / f"{sample}_TEcounts.txt").write_text(
         "TE_ID\t" + "\t".join(str(i) for i in range(15)) + "\n"
         + "\t".join(fields) + "\n"
     )
-    (sq / f"{SAMPLE}_subFcounts.txt").write_text(
+    (sq / f"{sample}_subFcounts.txt").write_text(
         "chrom\tstart\tTE\tstrand\tlength\tcpms\ttot_counts\n"
         "chr1\t100\tL1:ERV1:LTR\t+\t100\t1.0\t6\n"
     )
 
-    ev = root / "ervmap" / COHORT / SAMPLE
+    ev = root / "ervmap" / cohort / sample
     ev.mkdir(parents=True)
-    (ev / f"{SAMPLE}.locus.tsv").write_text(
+    (ev / f"{sample}.locus.tsv").write_text(
         "locus_id\tchr\tstart\tend\tstrand\tsubfamily\tfamily\tcount\n"
         "ERVmap_prov1\tchr1\t100\t200\t+\tL1\tERV1\t5\n"
     )
@@ -121,6 +121,36 @@ class AggregateSchemaTest(unittest.TestCase):
             self.assertEqual(by_sf["L1"]["ervmap_support"], "1")
             self.assertEqual(by_sf["L2-int"]["n_tools_support"], "1")
             self.assertEqual(by_sf["L2-int"]["ervmap_support"], "0")
+
+    def test_same_sample_name_in_two_cohorts_stays_separate(self):
+        # Arrange
+        with tempfile.TemporaryDirectory() as tmp:
+            outdir = Path(tmp) / "results"
+            write_tree(outdir, "cohort_a", SAMPLE)
+            write_tree(outdir, "cohort_b", SAMPLE)
+            for cohort in ("cohort_a", "cohort_b"):
+                subprocess.run(
+                    [sys.executable, str(AGGREGATE), str(outdir), cohort, SAMPLE,
+                     str(outdir / "annotation" / "te_locus_map.tsv"),
+                     str(outdir / "annotation" / "ervmap_annotation.tsv")],
+                    check=True, capture_output=True,
+                )
+
+            # Act
+            subprocess.run(
+                [sys.executable, str(MERGE), str(outdir / "aggregate" / "per_sample"),
+                 str(outdir), "2"],
+                check=True, capture_output=True,
+            )
+
+            # Assert
+            qc = read_tsv(outdir / "aggregate" / "qc_per_sample.tsv")
+            self.assertEqual(len(qc), 8)
+            self.assertEqual({(r["cohort"], r["sample"]) for r in qc},
+                             {("cohort_a", SAMPLE), ("cohort_b", SAMPLE)})
+            rows = read_tsv(outdir / "aggregate" / "erv_expression_long.tsv.gz")
+            self.assertEqual({r["cohort"] for r in rows},
+                             {"cohort_a", "cohort_b"})
 
     def test_merge_rejects_a_stale_group_header(self):
         # Arrange

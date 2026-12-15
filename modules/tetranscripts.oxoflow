@@ -8,7 +8,9 @@
 # TEcount writes its coordinate-sorted temporary BAM into the process working
 # directory, so the job runs inside a scratch directory.  Every path handed to
 # TEcount is made absolute first — a relative --outdir would land inside the
-# scratch directory and be deleted with it.
+# scratch directory and be deleted with it.  The scratch name includes both
+# {group} and {sample}: sample names may repeat across cohorts, so an ungrouped
+# scratch directory would let two cohorts delete each other's working tree.
 
 [workflow]
 name = "erv-tetranscripts"
@@ -32,7 +34,7 @@ OUT=$(readlink -f {config.out_dir})
 L={log}
 mkdir -p "$OUT/tetranscripts/{group}/{sample}" "$OUT/_tmp" "${L%/*}"
 LOG=$(readlink -f "$L")
-TMP=$OUT/_tmp/{sample}.tecount
+TMP="$OUT/_tmp/{group}.{sample}.tecount"
 rm -rf "$TMP" && mkdir -p "$TMP"
 BAM=$(readlink -f {input[0]})
 GTF=$(readlink -f {input[1]})
