@@ -11,7 +11,10 @@
 #      reference: with an ERV-only input the counts of high-copy subfamilies
 #      collapse, because the multi-mapper bookkeeping loses its anchor.
 #   3) hg38_all.bed / hg38_all_copies.txt
-#      SQuIRE's clean_folder, written directly (see make_squire_clean.py).
+#      SQuIRE's clean_folder, written directly (see make_squire_clean.py).  The
+#      build label is fixed to hg38: the workflow's references (including the
+#      official ERVmap BED) are GRCh38, and make_squire_clean.py rejects any
+#      other build instead of writing mislabelled files.
 #   4) ERVmap.sorted.bed / ervmap_annotation.tsv
 #      the official 3,220-provirus BED in the contig order of the BAM, plus the
 #      provirus -> RepeatMasker-fragment assignment used to put ERVmap counts on
@@ -38,8 +41,11 @@ input = ["{config.genome_fa}"]
 output = ["{config.out_dir}/reference/genome.fa.fai"]
 log = "{config.out_dir}/logs/annotation/genome_fai.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]}
 samtools faidx -o {output[0]} {input[0]} > {log} 2>&1
+test -s {output[0]}
 """
 
 [rules.resources]
@@ -59,9 +65,12 @@ output = [
 ]
 log = "{config.out_dir}/logs/annotation/build_locus_gtf.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]} {output[1]} {output[2]}
 python3 scripts/build_locus_from_rmsk.py {input[0]} "{config.erv_families}" \
     {output[0]} {output[2]} {output[1]} "{config.chroms}" 2> {log}
+test -s {output[0]} && test -s {output[1]} && test -s {output[2]}
 """
 
 [rules.resources]
@@ -77,10 +86,13 @@ input = ["{config.rmsk_table}"]
 output = ["{config.out_dir}/annotation/te_locus_map_full.tsv"]
 log = "{config.out_dir}/logs/annotation/build_full_locus_map.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]}
 # "-" as family list disables the filter; "-" as GTF/EXON skips writing them
 python3 scripts/build_locus_from_rmsk.py {input[0]} - - {output[0]} - \
     "{config.chroms}" 2> {log}
+test -s {output[0]}
 """
 
 [rules.resources]
@@ -99,9 +111,12 @@ output = [
 ]
 log = "{config.out_dir}/logs/annotation/squire_clean_folder.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]} {output[1]}
 python3 scripts/make_squire_clean.py {input[0]} \
-    "{config.out_dir}/annotation/squire_clean" 2> {log}
+    "{config.out_dir}/annotation/squire_clean" hg38 2> {log}
+test -s {output[0]} && test -s {output[1]}
 """
 
 [rules.resources]
@@ -120,8 +135,9 @@ input = [
 output = ["{config.out_dir}/reference/ERVmap.sorted.bed"]
 log = "{config.out_dir}/logs/annotation/ervmap_bed_sort.log"
 shell = """
-set -eo pipefail
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]}
 # The official BED is in lexicographic chromosome order (chr1, chr10, ...,
 # chr2). `bedtools coverage -sorted` compares that order with the BAM header
 # order and aborts mid-file when they differ, which silently truncates the
@@ -130,6 +146,7 @@ D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 # name mismatch into an all-zero result with exit code 0.
 python3 scripts/check_bed_contigs.py {input[0]} {input[1]} 2>> {log}
 bedtools sort -faidx {input[1]} -i {input[0]} > {output[0]} 2>> {log}
+test -s {output[0]}
 """
 
 [rules.resources]
@@ -148,8 +165,11 @@ input = [
 output = ["{config.out_dir}/annotation/ervmap_annotation.tsv"]
 log = "{config.out_dir}/logs/annotation/ervmap_annotate.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]}
 python3 scripts/annotate_ervmap.py {input[0]} {input[1]} {output[0]} 2> {log}
+test -s {output[0]}
 """
 
 [rules.resources]

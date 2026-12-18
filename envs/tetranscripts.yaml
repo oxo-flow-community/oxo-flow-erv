@@ -5,5 +5,8 @@ channels:
 dependencies:
   # TEcount (same version as the source project's container, tetranscripts.2.2.3)
   - tetranscripts=2.2.3
-  - samtools=1.15
-  - python=3.10
+  - samtools=1.15.1
+  # 3.10.8 is the newest 3.10 patch that solves with tetranscripts 2.2.3 on
+  # conda-forge + bioconda alone (r-base/pysam's libcurl constraint excludes
+  # newer 3.10 builds when `defaults` is not in the channel list).
+  - python=3.10.8

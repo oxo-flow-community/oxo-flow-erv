@@ -9,18 +9,20 @@
 [![CI](https://github.com/oxo-flow-community/oxo-flow-erv/actions/workflows/ci.yml/badge.svg)](https://github.com/oxo-flow-community/oxo-flow-erv/actions/workflows/ci.yml)
 
 RNA-seq from FASTQ to a comparable ERV expression table. Reads are trimmed with
-fastp and aligned with STAR; four published tools then quantify endogenous
-retroviruses on **one** RepeatMasker-derived annotation, and their output is
-aggregated into a single long table with per-sample QC and per-subfamily
-evidence. Gene-level counts come from the same BAMs with `featureCounts`, so
-ERV and gene counts always describe the same library.
+fastp. The trimmed reads are aligned with STAR for the shared BAM, and ERVmap
+aligns the **same trimmed reads** with its own strict-unique STAR parameters;
+four published tools then quantify endogenous retroviruses on **one**
+RepeatMasker-derived annotation, and their output is aggregated into a single
+long table with per-sample QC and per-subfamily evidence. Gene-level counts
+come from the same BAM with `featureCounts`, so ERV and gene counts always
+describe the same library.
 
-| Tool | Level | Annotation it reads |
-|---|---|---|
-| [ERVmap](https://github.com/mtokuyama/ERVmap) | provirus | the official 3,220-provirus BED |
-| [Telescope](https://github.com/mlbendall/telescope) | locus + subfamily | ERV fragment GTF |
-| [TEtranscripts](https://github.com/mhammell-laboratory/TEtranscripts) | locus + subfamily | ERV fragment exon GTF |
-| [SQuIRE](https://github.com/wyang1989/SQuIRE) | locus + subfamily | full RepeatMasker clean_folder |
+| Tool | Level | Annotation it reads | Input |
+|---|---|---|---|
+| [ERVmap](https://github.com/mtokuyama/ERVmap) | provirus | the official 3,220-provirus BED | fastp-trimmed reads (own STAR alignment) |
+| [Telescope](https://github.com/mlbendall/telescope) | locus + subfamily | ERV fragment GTF | shared STAR BAM |
+| [TEtranscripts](https://github.com/mhammell-laboratory/TEtranscripts) | locus + subfamily | ERV fragment exon GTF | shared STAR BAM |
+| [SQuIRE](https://github.com/wyang1989/SQuIRE) | locus + subfamily | full RepeatMasker clean_folder | shared STAR BAM |
 
 Ported from [SunPast/ERV-pipeline](https://github.com/SunPast/ERV-pipeline)
 (Snakemake, MIT): same tools, same parameters, same four-tool comparison. The
@@ -63,7 +65,7 @@ cd oxo-flow-erv
 ### 3. Reference data (GRCh38) and runtime
 
 - `genome_fa` — primary assembly FASTA (+ `.fai`)
-- `gene_gtf` — GENCODE GTF (featureCounts + TEcount)
+- `gene_gtf` — GENCODE GTF (featureCounts + TEcount + SQuIRE fetch)
 - `rmsk_table` — UCSC `hg38_rmsk.txt` (RepeatMasker table, 17 columns)
 - `ervmap_bed` — the ERVmap 3,220-provirus BED **with the `chr` prefix**
   (the official file has none; see [ERVmap](#ervmap-how-its-run-and-pitfalls-handled))
@@ -73,16 +75,27 @@ cd oxo-flow-erv
 - **Reads**: `reads_dir/{sample}_1.fastq.gz` (+ `_2.fastq.gz` when
   `layout = "pe"`), one entry per sample in `[[sample_groups]]`
 - **Compute**: up to 10 threads / 32 GB per STAR rule; conda/mamba at runtime
-  for the pinned `envs/*.yaml`
+  for the exact-pinned `envs/*.yaml`
+
+The shipped workflow is **GRCh38/hg38-only**: the reference kit, the official
+ERVmap BED and SQuIRE's fixed `hg38` clean_folder/fetch labels all agree.
+Setting `squire_build` is not supported (there is no such config key); the
+`annotation::squire_clean_folder` script rejects any build other than `hg38`
+instead of silently writing mislabelled files.
 
 **SQuIRE is pip-installed from source.** Its bioconda recipe requires
 `r-base 3.4.1`, which needs `icu 54` — no longer published — so
 `conda install squire` cannot solve on any machine. `envs/squire.yaml` pins
-the runtime dependencies (python 2.7, bedtools 2.25.0, samtools, stringtie,
-pyfaidx, six) and installs SQuIRE through pip from the upstream commit the
-bioconda 0.9.9.92 package was built from (`885bf4d`), so `conda env create`
-alone produces a complete environment. For an environment created without the
-pip section, `scripts/install_squire.sh` installs the same noarch package:
+every runtime dependency to an exact version (python 2.7.15, bedtools 2.25.0,
+samtools 1.15.1, stringtie 1.3.3b, pyfaidx 0.5.9.5, six 1.16.0, pip 20.0.2) and
+installs SQuIRE through pip from the immutable upstream commit the bioconda
+0.9.9.92 package was built from
+(`885bf4d39cdb98c13036a9019bad12c52f4fd790`), so `conda env create` alone
+produces a complete environment. Every direct dependency in every
+`envs/*.yaml` is exact-pinned; `test/test_env_pins.py` audits the pins
+statically and (when conda and the network are available) dry-run solves each
+spec for linux-64. For an environment created without the pip section,
+`scripts/install_squire.sh` installs the same noarch package:
 
 ```bash
 bash scripts/install_squire.sh /path/to/env
@@ -154,19 +167,19 @@ families (see Tools table).
 |---|---|---|---|
 | `fastp` | `alignment::fastp_pe` / `fastp_se` | fastp 0.23.4 | same flags; the port splits paired/single-end and gates on `layout` (upstream branches on `fq2`) |
 | `star_align` | `alignment::star_align_pe` / `star_align_se` | STAR 2.7.7a | same flags; upstream pins `--limitBAMsortRAM` (~39 GB), the port passes it only when `star_limit_bam_sort_ram > 0` |
-| `samtools_sort` | `alignment::samtools_sort` | samtools 1.15 | same `sort -m 2G` + index in one rule |
+| `samtools_sort` | `alignment::samtools_sort` | samtools 1.15.1 | same `sort -m 2G` + index in one rule |
 | `gene_counts` | `alignment::featurecounts_pe` / `featurecounts_se` | subread 2.0.1 | same flags incl. `-O` (upstream `44a6673`; a read counts for every gene it overlaps); `-p` only for paired-end, `-s 0` explicit |
-| `build_locus_gtf` | `annotation::build_locus_gtf` | python 3.10 | six-family filter instead of the 550-name dictionary (see Deviations); one rmsk fragment = one locus |
-| `build_full_locus_map` | `annotation::build_full_locus_map` | python 3.10 | identical |
-| `squire_clean_folder` | `annotation::squire_clean_folder` | python 3.10 | identical clean_folder written from the unfiltered repeat map, not SQuIRE's native `Build` output |
+| `build_locus_gtf` | `annotation::build_locus_gtf` | python 3.10.8 | six-family filter instead of the 550-name dictionary (see Deviations); one rmsk fragment = one locus |
+| `build_full_locus_map` | `annotation::build_full_locus_map` | python 3.10.8 | identical |
+| `squire_clean_folder` | `annotation::squire_clean_folder` | python 3.10.8 | identical clean_folder written from the unfiltered repeat map, not SQuIRE's native `Build` output; build label fixed to `hg38` |
 | `annotation_check` | — | — | diagnostic overlap report over the private provirus GTF; not ported (the port does not depend on that GTF) |
-| `ervmap_import` | `ervmap::ervmap_normalize` | python 3.10 | port computes ERVmap instead of importing; same normalized provirus table with subfamily |
-| `ervmap_provirus_map` | `annotation::ervmap_annotate` | python 3.10 | max-overlap assignment to rmsk fragments instead of the private `int_model` catalog |
+| `ervmap_import` | `ervmap::ervmap_normalize` | python 3.10.8 | port computes ERVmap instead of importing; same normalized provirus table with subfamily |
+| `ervmap_provirus_map` | `annotation::ervmap_annotate` | python 3.10.8 | max-overlap assignment to rmsk fragments instead of the private `int_model` catalog |
 | — (new) | `annotation::ervmap_bed_sorted` | bedtools 2.31.1 | contig-name guard + BED sort into BAM order |
 | `telescope_assign` | `telescope::telescope_assign` | telescope 1.0.3 + samtools 1.18 | identical command; `--attribute` is not passed (its default `locus` equals `gene_id`) |
 | `tetranscripts_locus` | `tetranscripts::tetranscripts_count` | TEtranscripts 2.2.3 | identical command |
-| `squire_count` | `squire::squire_count` | SQuIRE 0.9.9.92 | same `Count` call on `annotation/squire_clean`; conda instead of the container; `squire_patch` mirrors the shipped upstream patch (`6adb30e`) |
-| `aggregate_shard` + `aggregate_expression` | `aggregate::aggregate_sample` + `merge_aggregate` | python 3.10 | port shards per sample (finer than the upstream per-cohort shard), then merges; both write the upstream `cohort` column |
+| `squire_count` | `squire::squire_count` | SQuIRE 0.9.9.92 | same `Count` call on `annotation/squire_clean`; conda instead of the container; `squire_patch` mirrors the shipped upstream patch (`6adb30e`); `--build hg38` fixed |
+| `aggregate_shard` + `aggregate_expression` | `aggregate::aggregate_sample` + `merge_aggregate` | python 3.10.8 | port shards per sample (finer than the upstream per-cohort shard), then merges; both write the upstream `cohort` column |
 | `export_standard` | — | — | excluded; upstream writes seven standard CSVs (including `telescope_subf_standard.csv`, `73fbced`), while the unified long table is the deliverable here; its telescope subfamily rows already carry the same sums |
 | `merge_gene_counts` / `compute_gene_factors` | — | — | excluded; gene counts stay per sample. Upstream's per-cohort median-ratio factors (`3a153c2`) belong to this excluded layer |
 | `import_external_gene_counts` | — | — | excluded (precomputed cohort matrices are out of scope). Upstream `9dee9fb` makes the importer fail on an unparseable cell; that hardening is not ported because this workflow ships no importer and never reads an external matrix |
@@ -175,26 +188,40 @@ families (see Tools table).
 
 ## Tools, versions and key parameters
 
-Versions are pinned in `envs/*.yaml` (conda-forge + bioconda).
+Versions are exact-pinned in `envs/*.yaml` (conda-forge + bioconda); every direct
+dependency carries a full version (or `==`) and `test/test_env_pins.py` audits
+them statically and by linux-64 dry-run solve when conda and the network are
+available.
 
 | Stage | Tool (version) | Key parameters |
 |---|---|---|
 | trim | fastp 0.23.4 | `--length_required 36 --qualified_quality_phred 20 --unqualified_percent_limit 40 --n_base_limit 5`; PE adds `--detect_adapter_for_pe` |
 | align | STAR 2.7.7a | `--outSAMunmapped Within --outFilterMismatchNmax 15 --outSAMattributes All --outFilterIntronMotifs RemoveNoncanonical --outSAMstrandField intronMotif --twopassMode Basic --quantMode GeneCounts --outSAMtype BAM Unsorted`; `--limitBAMsortRAM` only when `star_limit_bam_sort_ram > 0` |
-| sort/index | samtools 1.15 | `sort -m 2G` then `index` |
+| sort/index | samtools 1.15.1 | `sort -m 2G` then `index` |
 | gene counts | subread 2.0.1 (featureCounts) | `-p` (PE only) `-O -s 0 -t exon -g gene_id` (unstranded, to match the TCASIA matrices; `-O` counts a read for every gene it overlaps) |
-| ERV definition | python 3.10 | `repFamily ∈ {ERV1, ERVK, ERVL, ERVL-MaLR, ERV1?, ERVL?}` — the two `?` families add the five uncertain-family dictionary names (LTR103_Mam, LTR103b_Mam, LTR55, LTR87, LTR89) and reproduce the upstream canonical primary-assembly set (693,078 loci / 550 subfamilies on chr1-22,X,Y; ltr 594,425 + internal 98,653); override `erv_families` to change |
-| ERVmap | STAR 2.7.7a + bedtools 2.31.1 | see below |
+| ERV definition | python 3.10.8 | `repFamily ∈ {ERV1, ERVK, ERVL, ERVL-MaLR, ERV1?, ERVL?}` — the two `?` families add the five uncertain-family dictionary names (LTR103_Mam, LTR103b_Mam, LTR55, LTR87, LTR89) and reproduce the upstream canonical primary-assembly set (693,078 loci / 550 subfamilies on chr1-22,X,Y; ltr 594,425 + internal 98,653); override `erv_families` to change |
+| ERVmap | STAR 2.7.7a + bedtools 2.31.1 | see below (fastp-trimmed reads) |
 | assign | telescope 1.0.3 (+ samtools 1.18) | `--max_iter 200 --theta_prior 200000 --ncpu 1` on a name-collated BAM |
 | TEcount | TEtranscripts 2.2.3 | `--sortByPos --format BAM --mode multi --GTF <gene_gtf> --TE <te_exon_gtf>` |
-| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length {config.squire_read_length}` (100 in the shipped fixture config; upstream source default 36) on the pipeline BAM over `annotation/squire_clean`, built by `annotation::squire_clean_folder` from the full repeat map rather than native `Build` (Map is not in the DAG); the rule stages `config.gene_gtf` as `<out_dir>/squire/{group}/{sample}/fetch/<build>.gtf` for Count's Stringtie gene quantification; `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
-| aggregate | python 3.10 | per-sample long tables merged per cohort; output column `cohort`, matching upstream |
+| SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length {config.squire_read_length}` (100 in the shipped fixture config; upstream source default 36) on the pipeline BAM over `annotation/squire_clean`, built by `annotation::squire_clean_folder` from the full repeat map rather than native `Build` (Map is not in the DAG); the rule stages `config.gene_gtf` as `<out_dir>/squire/{group}/{sample}/fetch/hg38.gtf` for Count's Stringtie gene quantification and passes `--build hg38`; `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
+| aggregate | python 3.10.8 | per-sample long tables merged per cohort; output column `cohort`, matching upstream |
+
+Region labels follow RepeatMasker/RepBase naming: a fragment is `internal` when
+its `repName` ends in RepeatMasker's `-int` suffix (`MER41-int`,
+`ERV24_Prim-int`, `ERV3-16A3_I-int`, `RLTR45-int`, `IAP-d-int`) or in the
+RepBase/Dfam `-I`/`_I` suffix, optionally with an organism code
+(`ERVB4_2-I_MM`, `IAPEY4_I`, `PREM2_ZM_I`); every other ERV fragment is `ltr`
+(the 5'/3' LTR or a solo LTR). `scripts/region_type.py` implements this one
+classifier for `build_locus_from_rmsk.py`, `aggregate_expression.py` and
+`merge_expression.py`; `test/fixtures/reference/rmsk_regions.txt` is the broad
+naming fixture.
 
 ## ERVmap: how it's run and pitfalls handled
 
 The source imported ERVmap results, arguing the 3,220-provirus set *is* the
 method. This port computes them with the official wrapper's command chain
-(STAR strict-unique align → `bedtools coverage`):
+(STAR strict-unique align → `bedtools coverage`) on the workflow's
+**fastp-trimmed reads**, not the raw FASTQ:
 
 ```text
 STAR --outSAMtype BAM SortedByCoordinate --outFilterMultimapNmax 1 \
@@ -204,6 +231,14 @@ samtools index
 bedtools coverage -nonamecheck -a ERVmap.bed -b <bam> -counts -sorted
 ```
 
+The official ERVmap wrapper trims adapters and low-quality bases with btrim
+before alignment, so trimming first matches the tool's intent. Feeding ERVmap
+the same fastp output the shared alignment consumes also makes the four tools
+count the same trimmed read set; using raw FASTQ here would leave ERVmap
+untrimmed relative to Telescope, TEtranscripts and SQuIRE. ERVmap still runs
+its own STAR alignment because the strict-unique / ≤2% mismatch parameters are
+the method.
+
 Output is the same 3,220-row `<sample>ERVresults.txt`. Each pitfall below
 produced a *successful-looking but wrong* result before, so each has a guard:
 
@@ -212,6 +247,7 @@ produced a *successful-looking but wrong* result before, so each has a guard:
 | Chromosome names: the official BED has no `chr`, the genome index does → `-nonamecheck` writes 3,220 zero rows with exit 0 | take the chr-prefixed BED **and** `check_bed_contigs.py` fails before counting when BED contigs are absent from the FASTA index |
 | Contig order: BED is lexicographic, the BAM is not → `-sorted` truncates silently | BED re-sorted with `bedtools sort -faidx`; raw row count must equal the BED row count |
 | Reads aligned to the genome, not a 3,220-sequence provirus multi-fasta | documented; `--genomeDir` points at the workflow's genome index |
+| Inputs untrimmed relative to the other tools | ERVmap's STAR consumes the `fastp` `trim.R1/R2` outputs (asserted by the workflow-hygiene and boundary-stub provenance tests) |
 
 `--limitBAMsortRAM` is passed only when `ervmap_limit_bam_sort_ram > 0` (the
 project scripts pinned a host-specific value; set it to reproduce that exact
@@ -222,6 +258,26 @@ invocation).
 Intentional porting decisions:
 
 - **ERVmap computed, not imported** (above).
+- **ERVmap consumes fastp-trimmed reads**: instead of running its own trimming
+  stage (the official wrapper's btrim), ERVmap aligns the same
+  `fastp/{group}/{sample}` trimmed FASTQ that the shared STAR alignment uses,
+  so all four tools quantify one trimmed read set; the strict-unique STAR
+  parameters are unchanged. A boundary-stub provenance test asserts the
+  trimmed paths, not raw FASTQ.
+- **SQuIRE's build label is fixed to hg38**: the workflow's references and the
+  official ERVmap BED are GRCh38, so there is no `squire_build` knob. The
+  clean_folder files are `hg38_all.bed` / `hg38_all_copies.txt`, the fetch GTF
+  is `hg38.gtf`, and `squire Count` gets `--build hg38`;
+  `scripts/make_squire_clean.py` exits non-zero for any other build label
+  instead of writing mislabelled files.
+- **Fail-closed shells and scratch**: every rule shell uses
+  `set -euo pipefail`; Telescope, TEcount, SQuIRE, samtools sort and ERVmap's
+  sorted-STAR rule clean their per-rule `_tmp/{group}.{sample}.*` /
+  `_STARtmp` scratch through an `EXIT` trap even on failure. Declared outputs
+  are cleared before a rerun; Telescope, TEcount and SQuIRE stage their
+  results inside the scratch tree and publish only after a successful
+  non-empty check, so a failed run leaves neither a stale nor a partial
+  declared output. Non-empty `test -s` guards fail closed on the other rules.
 - **Cohorts are `[[sample_groups]]`; tables say `cohort`**: the upstream
   `config/samples.tsv` (cohort + sample + fq1/fq2/bam) becomes
   `[[sample_groups]]` + a `reads_dir` layout. The engine names the wildcard
@@ -236,7 +292,9 @@ Intentional porting decisions:
   dictionary have no primary copies, so the default `chroms` filter keeps it
   exact; upstream's historical 720,871 all-contig figure comes from its
   earlier GTF-based build, not this rmsk filter. Override `erv_families` to
-  change.
+  change. Internal vs LTR classification follows RepeatMasker `-int` and
+  RepBase/Dfam `-I`/`_I` suffixes rather than a bare `-int` suffix test (see
+  Tools table).
 - **Provirus→subfamily by max-overlap** (`annotation::ervmap_annotate`) instead
   of the source's private `int_model` catalog. Sufficient for subfamily-level
   evidence; not a substitute for curated provirus models.
@@ -321,18 +379,50 @@ downstream from the per-sample rows of the long table.
 
 ## Verification
 
-`oxo-flow validate` / `lint` / `dry-run` (paired- and single-end) pass. Warning
-counts depend on the engine: 0 errors / 8 warnings on 0.13.1 (shell-idiom
-notices only) and 0 errors / 13 warnings on 0.35.1 with the fixture STAR index
-present (5 shell-idiom, 4 when-gated consumer, 4 pe/se output-collision; 25
-info); a fresh clone without the built STAR index adds the 2 sentinel notices
-for 15 warnings (same total as 0.35.0). `test/run.sh` additionally executes the
-annotation, SQuIRE-clean and ERVmap-annotation scripts against the fixtures and
-runs the focused aggregation-schema and ERV-family-filter tests
-(`test/test_aggregate.py`, `test/test_family_filter.py`) plus offline workflow
-hygiene checks (`test/test_workflow_hygiene.py`: group-scoped scratch paths,
-SQuIRE read-length/fixture consistency, per-sample fetch folder, strict shell
-modes, and metadata/README consistency).
+CI pins **oxo-flow v0.36.1** (versioned release tarball verified against the
+release `SHA256SUMS`); the daily `compat.yml` workflow separately tests the
+latest release. On v0.36.1, `oxo-flow validate` reports 0 errors (plus the
+missing-input notice for an unbuilt fixture STAR index), `oxo-flow lint`
+reports 0 errors / 17 warnings / 25 info on a fresh clone (7 shell-idiom
+notices, 2 missing fixture-index notices, 4 when-gated consumer warnings, 4
+pe/se output-collision warnings; a built fixture index removes the 2
+missing-index notices), and paired- and single-end dry-runs both pass.
+
+`test/run.sh` executes the full local suite:
+
+- `test/test_family_filter.py` — ERV family default and chromosome filter
+  (numeric loci/subfamily expectations on the fixture and hg38 counts).
+- `test/test_aggregate.py` — cohort-column schema, per-cohort separation, and
+  stale `group` header rejection.
+- `test/test_workflow_hygiene.py` — group-scoped scratch/outputs, SQuIRE
+  fixed-hg38 naming, read-length/fixture consistency, `set -euo pipefail` and
+  EXIT traps on every rule, ERVmap/alignment trimmed-read provenance, conda
+  environment resolution, no container runtime in rule shells, and
+  metadata/README consistency.
+- `test/test_env_pins.py` — static exact-pin audit of every `envs/*.yaml`
+  (including SQuIRE's stringtie 1.3.3b / six 1.16.0 / python 2.7.15 and the
+  immutable SQuIRE commit) plus a linux-64 `conda create --dry-run` solve of
+  each spec with `CONDA_SUBDIR=linux-64 CONDA_OVERRIDE_GLIBC=2.17`; the
+  dynamic solve skips with an explicit message only when conda or the network
+  is unavailable.
+- `test/test_scripts_behavior.py` — executed branch tests for the broad
+  RepeatMasker naming fixture (`rmsk_regions.txt`), `make_squire_clean.py`
+  supported/rejected builds, ERVmap annotation/normalisation edge cases, all
+  aggregation tool/missing-file branches, and `merge_expression.py` expected
+  tools, QC flags and `min_count` boundaries with numeric assertions.
+- `test/test_rules_execution.py` — boundary-stub execution of the real shell
+  text of all 22 rules: pe/se branches for fastp, STAR, ERVmap STAR and
+  featureCounts; STAR RAM 0/>0 branches; input provenance; success, rerun
+  stale-output replacement and failure injection for Telescope, TEcount,
+  SQuIRE and samtools sort (verifying EXIT-trap scratch cleanup and no partial
+  declared output); `squire_patch` on/off; missing-squire fail-fast;
+  `ervmap_count` empty/truncated guards; contig-mismatch guard; annotation,
+  normalisation and aggregation rule shells with numeric assertions.
+- `test/test_mutations.py` — seven revert-sensitivity mutations (unpinned
+  StringTie, `-int`-only classifier, raw ERVmap input, removed Telescope trap,
+  hg19 accepted by the clean-folder script, ERVmap counted in
+  `n_tools_support`, un-filtered non-ERV SQuIRE rows) that must each make the
+  focused test fail.
 
 The default family string was re-verified against the 5,683,690-row UCSC hg38
 rmsk dump:
@@ -364,15 +454,26 @@ live-verified`.
 
 Scope and caveats: the live run covers the default paired-end path on the
 synthetic fixture kit. The single-end branch (`layout = "se"`) is
-validate/lint/dry-run verified but has not been live-run, and the synthetic
-fixture does not exercise hg38-scale resources. The earlier recorded failure at
-`squire::squire_count_*` and the manual three-tool aggregate tables predate this
-run and are superseded by the four-tool live evidence. This revision adds two
-follow-up fixes: TEcount's scratch directory is group-scoped
-(`_tmp/{group}.{sample}.tecount`) so duplicate sample names across cohorts
-cannot collide, and `squire_read_length` is 100 bp to match the fixture reads
-(the 2026-12-15 evidence run predates this read-length change, so the bench will
-re-test the new surface automatically when this commit is merged). The
+validate/lint/dry-run and boundary-stub verified but has not been live-run, and
+the synthetic fixture does not exercise hg38-scale resources. The earlier
+recorded failure at `squire::squire_count_*` and the manual three-tool aggregate
+tables predate this run and are superseded by the four-tool live evidence.
+
+The 2026-12-15 evidence run at `5f13a5bb` (engine 0.35.1) predates the
+follow-up audit revision, which changed the workflow surface in five ways:
+ERVmap now aligns the same `fastp`-trimmed reads as the shared alignment
+(instead of raw FASTQ); every direct conda dependency is exact-pinned
+(including SQuIRE's stringtie 1.3.3b, six 1.16.0 and python 2.7.15, and
+python 3.10.8 for the other envs); SQuIRE's build label is fixed to `hg38`
+with other builds rejected; internal ERV regions are classified using the
+RepeatMasker `-int` and RepBase/Dfam `-I`/`_I` conventions; and every rule
+shell is strict with EXIT-trap scratch cleanup, stale-output clearing and
+staged fail-closed outputs. It also keeps the prior TEcount group-scoped
+scratch (`_tmp/{group}.{sample}.tecount`) and the 100 bp fixture matched
+`squire_read_length`. Because these changes alter the surface bound to the
+evidence pair, the bench will re-test the new surface automatically after
+merge; locally, `validate`, `lint`, paired/single-end dry-runs, the full test
+suite and the boundary-stub rule tests pass on engine 0.36.1. The
 `merge_expression.py` expected-tool guard remains in place (it exits non-zero
 when a tool is absent for a sample or for the whole run, instead of writing an
 `erv_subfamily_evidence.tsv` whose `n_tools_support` silently drops a tool from

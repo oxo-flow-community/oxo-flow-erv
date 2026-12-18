@@ -33,6 +33,9 @@ import gzip
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from region_type import classify_region
+
 outdir, cohort, sample, locus_map, ervmap_annot = sys.argv[1:6]
 
 locus2sf = {}
@@ -126,7 +129,7 @@ if os.path.exists(sq_sf):
             sf = f[2].split(":")[0]
             if sf not in erv_subfamilies:
                 continue          # SQuIRE counts the full repeat set; ERVs only
-            reg = "internal" if sf.endswith("-int") else "ltr"
+            reg = classify_region(sf)
             add("squire", "subfamily", sf, reg, float(f[6]))
 
 # ---- ERVmap (locus; subfamily from the provirus annotation) ----
@@ -137,7 +140,7 @@ if os.path.exists(ev):
         add("ervmap", "locus", r["locus_id"], "", cnt)
         sf = erv2sf.get(r["locus_id"].replace("ERVmap_", ""), r["subfamily"])
         if sf and sf != ".":
-            reg = "internal" if sf.endswith("-int") else "ltr"
+            reg = classify_region(sf)
             subsum[("ervmap", sf, reg)] += cnt
 
 for (tool, sf, reg), v in subsum.items():

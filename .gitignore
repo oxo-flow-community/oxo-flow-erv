@@ -2,3 +2,5 @@
 results/
 test/fixtures/reference/STAR_index/
 test/fixtures/reference/*.fai
+__pycache__/
+*.pyc

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline hygiene checks for the default workflow path.
+"""Offline hygiene checks for the workflow.
 
 Pins the invariants that are easy to regress without a full run:
 
@@ -7,10 +7,15 @@ Pins the invariants that are easy to regress without a full run:
     {sample}, so repeating a sample name across cohorts cannot collide on
     `rm -rf`/reuse;
   * per-sample outputs and logs carry {group} too;
-  * SQuIRE's fetch folder is per sample (no shared symlink overwrite race);
+  * SQuIRE's fetch folder is per sample and the build label is fixed to hg38
+    everywhere (no squire_build knob, no hg38/hg19 filename mismatch);
   * `squire_read_length` matches the actual base length of the fixture FASTQs;
-  * multi-command rule shells use `set -eo pipefail`, so a failed guard or
-    upstream command cannot be masked by a later successful one;
+  * every rule shell uses strict `set -euo pipefail`, and scratch-using rules
+    clean up through an EXIT trap without deleting declared outputs;
+  * the four quantification tools all receive the same fastp-trimmed read set
+    (ERVmap via its own STAR alignment, the other three via the shared BAM);
+  * every rule resolves to a conda environment spec and no rule shell still
+    calls a container runtime (full conda conversion);
   * metadata/README agree on the live-verified state and chosen fixture read
     length.
 
@@ -27,19 +32,8 @@ MAIN = ROOT / "main.oxoflow"
 README = ROOT / "README.md"
 METADATA = ROOT / "metadata.json"
 MODULES = ROOT / "modules"
-
-STRICT_RULES = {
-    "star_align_pe",
-    "star_align_se",
-    "ervmap_star_pe",
-    "ervmap_star_se",
-    "ervmap_bed_sorted",
-    "ervmap_count",
-    "samtools_sort",
-    "tetranscripts_count",
-    "telescope_assign",
-    "squire_count",
-}
+SCRATCH_RULES = {"telescope_assign", "tetranscripts_count", "squire_count",
+                 "samtools_sort", "ervmap_star_pe", "ervmap_star_se"}
 
 
 def oxoflow_files():
@@ -50,10 +44,32 @@ def oxoflow_files():
 
 def rule_blocks(path):
     text = path.read_text()
-    for block in re.split(r"(?=^\[\[rules\]\])", text, flags=re.MULTILINE):
+    parts = re.split(r"^\[\[rules\]\]", text, flags=re.MULTILINE)
+    for part in parts[1:]:
+        block = "[[rules]]" + part
         match = re.search(r'^name\s*=\s*"([^"]+)"', block, re.MULTILINE)
         if match:
             yield match.group(1), block
+
+
+def all_rules():
+    found = {}
+    for path in oxoflow_files():
+        for name, block in rule_blocks(path):
+            found[name] = (path, block)
+    return found
+
+
+def rule_shell(block):
+    match = re.search(r'^shell\s*=\s*"""(.*?)"""', block, re.MULTILINE | re.DOTALL)
+    return match.group(1) if match else ""
+
+
+def rule_list(block, key):
+    match = re.search(rf"^{key}\s*=\s*\[(.*?)\]", block, re.MULTILINE | re.DOTALL)
+    if not match:
+        return []
+    return re.findall(r'"([^"]+)"', match.group(1))
 
 
 def config_int(key):
@@ -95,14 +111,45 @@ class WorkflowHygieneTest(unittest.TestCase):
                     offenders.append(f"{path.relative_to(ROOT)} log: {literal}")
         self.assertEqual(offenders, [], "per-sample output/log without {group}")
 
+    def test_squire_build_is_fixed_and_named_consistently(self):
+        main_text = MAIN.read_text()
+        self.assertNotRegex(main_text, r"(?m)^\s*squire_build\s*=",
+                            "squire_build must not be a config knob")
+        self.assertIn('genome_build = "hg38"', main_text,
+                      "the workflow build must stay hg38 with SQuIRE fixed to hg38")
+        for path in oxoflow_files():
+            self.assertNotIn("{config.squire_build}", path.read_text(),
+                             f"{path.name} still references a squire_build config key")
+
+        rules = all_rules()
+        ann_block = rules["squire_clean_folder"][1]
+        self.assertEqual(
+            rule_list(ann_block, "output"),
+            ["{config.out_dir}/annotation/squire_clean/hg38_all.bed",
+             "{config.out_dir}/annotation/squire_clean/hg38_all_copies.txt"],
+        )
+        self.assertIn("make_squire_clean.py", rule_shell(ann_block))
+        self.assertIn(" hg38 2>", rule_shell(ann_block))
+
+        sq_block = rules["squire_count"][1]
+        self.assertIn("{config.out_dir}/annotation/squire_clean/hg38_all.bed",
+                      rule_list(sq_block, "input"))
+        self.assertIn("{config.out_dir}/annotation/squire_clean/hg38_all_copies.txt",
+                      rule_list(sq_block, "input"))
+        shell = rule_shell(sq_block)
+        self.assertIn('"$FETCH/hg38.gtf"', shell)
+        self.assertIn("--build hg38", shell)
+        self.assertNotIn("--build {", shell)
+
     def test_squire_fetch_folder_is_per_sample(self):
         text = (MODULES / "squire.oxoflow").read_text()
         self.assertIn('--fetch_folder "$FETCH"', text)
-        fetch_line = next((line for line in text.splitlines()
-                           if line.strip().startswith("FETCH=")), "")
-        self.assertIn("{group}", fetch_line)
-        self.assertIn("{sample}", fetch_line)
-        self.assertIn("{config.squire_build}.gtf", text)
+        out_line = next((line for line in text.splitlines()
+                         if line.strip().startswith("OUT=")), "")
+        self.assertIn("{group}", out_line)
+        self.assertIn("{sample}", out_line)
+        self.assertIn('FETCH="$OUT/fetch"', text)
+        self.assertIn("hg38.gtf", text)
         self.assertNotIn("{config.out_dir}/reference", text,
                          "SQuIRE must not stage into the shared reference dir")
 
@@ -127,19 +174,92 @@ class WorkflowHygieneTest(unittest.TestCase):
         self.assertIn(f"squire_read_length = {read_length}", readme)
         self.assertIn("100 bp", readme)
 
-    def test_multi_command_rules_use_strict_shell_mode(self):
-        found = {}
-        for path in oxoflow_files():
-            for name, block in rule_blocks(path):
-                found.setdefault(name, block)
+    def test_all_rules_use_strict_shell_mode(self):
         missing = []
-        for name in sorted(STRICT_RULES):
-            block = found.get(name)
-            if block is None:
-                missing.append(f"{name}: rule missing")
-            elif "set -eo pipefail" not in block:
-                missing.append(f"{name}: no set -eo pipefail")
-        self.assertEqual(missing, [])
+        rules = all_rules()
+        for name, (_path, block) in sorted(rules.items()):
+            if "set -euo pipefail" not in rule_shell(block):
+                missing.append(name)
+        self.assertEqual(missing, [], "rules without set -euo pipefail")
+
+    def test_scratch_rules_clean_up_with_exit_trap_without_deleting_outputs(self):
+        rules = all_rules()
+        for name in sorted(SCRATCH_RULES):
+            shell = rule_shell(rules[name][1])
+            self.assertIn("trap cleanup EXIT", shell, f"{name}: no EXIT trap")
+            match = re.search(r"cleanup\(\)\s*\{(.*?)\}", shell, re.DOTALL)
+            self.assertIsNotNone(match, f"{name}: no cleanup function")
+            body = match.group(1)
+            self.assertIn("TMP", body, f"{name}: cleanup does not remove scratch")
+            self.assertNotRegex(body, r"\{output\[\d+\]\}",
+                                f"{name}: cleanup must not delete declared outputs")
+
+    def test_ervmap_and_other_tools_receive_fastp_trimmed_reads(self):
+        rules = all_rules()
+
+        def inputs(name):
+            return set(rule_list(rules[name][1], "input"))
+
+        def outputs(name):
+            return set(rule_list(rules[name][1], "output"))
+
+        trim_pe_r1 = "{config.out_dir}/fastp/{group}/{sample}/{sample}.trim.R1.fastq.gz"
+        trim_pe_r2 = "{config.out_dir}/fastp/{group}/{sample}/{sample}.trim.R2.fastq.gz"
+        trim_se_r1 = trim_pe_r1
+
+        # fastp writes the trimmed files from the raw reads.
+        self.assertIn(trim_pe_r1, outputs("fastp_pe"))
+        self.assertIn(trim_pe_r2, outputs("fastp_pe"))
+        self.assertIn(trim_se_r1, outputs("fastp_se"))
+        self.assertIn("{config.reads_dir}/{sample}_1.fastq.gz",
+                      inputs("fastp_pe"))
+
+        # ERVmap aligns the trimmed reads, never the raw FASTQ.
+        pe_in = inputs("ervmap_star_pe")
+        se_in = inputs("ervmap_star_se")
+        self.assertIn(trim_pe_r1, pe_in)
+        self.assertIn(trim_pe_r2, pe_in)
+        self.assertIn(trim_se_r1, se_in)
+        self.assertFalse(any("reads_dir" in p for p in pe_in | se_in),
+                         "ERVmap must not read raw FASTQ")
+
+        # The shared alignment consumes the same trimmed reads.
+        self.assertIn(trim_pe_r1, inputs("star_align_pe"))
+        self.assertIn(trim_pe_r2, inputs("star_align_pe"))
+        self.assertIn(trim_se_r1, inputs("star_align_se"))
+        self.assertFalse(any("reads_dir" in p for p in
+                             inputs("star_align_pe") | inputs("star_align_se")))
+
+        # Telescope, TEcount, SQuIRE and featureCounts all use the shared BAM
+        # built from those trimmed reads.
+        star_bam = "{config.out_dir}/star/{group}/{sample}/Aligned.out.bam"
+        self.assertIn(star_bam, outputs("star_align_pe"))
+        self.assertIn(star_bam, outputs("star_align_se"))
+        self.assertIn(star_bam, inputs("samtools_sort"))
+        sorted_bam = "{config.out_dir}/bam/{group}/{sample}/{sample}.sorted.bam"
+        self.assertIn(sorted_bam, outputs("samtools_sort"))
+        for tool in ("telescope_assign", "tetranscripts_count", "squire_count"):
+            self.assertIn(sorted_bam, inputs(tool), f"{tool} must read the shared BAM")
+        self.assertIn(sorted_bam, inputs("featurecounts_pe"))
+        self.assertIn(sorted_bam, inputs("featurecounts_se"))
+
+    def test_every_rule_has_conda_env_and_no_container_runtime(self):
+        rules = all_rules()
+        offenders = []
+        for name, (path, block) in sorted(rules.items()):
+            env = re.search(
+                r'\[rules\.environment\]\s*\nconda\s*=\s*"([^"]+)"', block)
+            if not env:
+                offenders.append(f"{name}: no [rules.environment] conda spec")
+            elif not (ROOT / env.group(1)).is_file():
+                offenders.append(f"{name}: missing env spec {env.group(1)}")
+            shell = rule_shell(block)
+            if re.search(r"\b(docker|singularity|apptainer)\b", shell, re.I):
+                offenders.append(f"{name}: container runtime in rule shell")
+            for forbidden in ("docker", "singularity", "container", "image"):
+                if re.search(rf'(?m)^\s*{forbidden}\s*=', block):
+                    offenders.append(f"{name}: {forbidden} key in rule block")
+        self.assertEqual(offenders, [])
 
     def test_metadata_and_readme_agree_on_live_verification(self):
         metadata = json.loads(METADATA.read_text())
@@ -150,6 +270,18 @@ class WorkflowHygieneTest(unittest.TestCase):
         self.assertNotIn("The full DAG has not been run end-to-end", readme)
         self.assertIn("Live verification", readme)
         self.assertIn("evidence/oxo-flow-erv/evidence/live/", readme)
+        self.assertEqual(metadata.get("rule_count"), len(all_rules()))
+
+    def test_ci_pins_engine_0361_with_sha256(self):
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertIn(
+            "releases/download/v0.36.1/oxo-flow-v0.36.1-x86_64-unknown-linux-gnu.tar.gz",
+            ci)
+        self.assertIn(
+            "bd5bd067a211aea105c5c8ddb33ab4e17fa243f7a1b9669b13aed504775b158f", ci)
+        self.assertNotIn("releases/latest/download", ci)
+        compat = (ROOT / ".github" / "workflows" / "compat.yml").read_text()
+        self.assertIn("releases/latest/download", compat)
 
 
 if __name__ == "__main__":

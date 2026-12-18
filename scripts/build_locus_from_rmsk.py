@@ -28,8 +28,12 @@ Map columns:
   locus_id, subfamily, family, rep_class, region_type, chr, start, end,
   strand, milli_div
 """
+import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from region_type import classify_region
 
 rmsk_in, families_in, gtf_out, map_out, exon_out = sys.argv[1:6]
 chrom_re = re.compile(sys.argv[6] if len(sys.argv) > 6 else r"^chr([0-9]+|X|Y)$")
@@ -61,9 +65,9 @@ with open(map_out, "w") as fm:
         recs.items(), key=lambda kv: (kv[0][1], kv[0][2], kv[0][3])
     ):
         locus = f"{rep}__{chrom}_{start}_{end}_{strand}"
-        # RepeatMasker names the internal model of an ERV "<name>-int"; every
-        # other ERV fragment is an LTR (or, for ERVL-MaLR, a solo LTR).
-        reg = "internal" if rep.endswith("-int") else "ltr"
+        # RepeatMasker/RepBase internal models use -int or -I/_I suffixes;
+        # everything else is an LTR fragment (see scripts/region_type.py).
+        reg = classify_region(rep)
         n_int += reg == "internal"
         attr = (
             f'gene_id "{locus}"; transcript_id "{locus}"; locus "{locus}"; '

@@ -9,4 +9,8 @@ dependencies:
   # Pin the 1.23 era (py310 build) instead of letting the solver pick 1.26.
   - numpy=1.23.5
   # samtools collate runs in the same job (same build as the source project)
-  - samtools=1.18
+  # 1.18 is the complete upstream version; `==` pins it exactly even though it
+  # has only two version components.
+  - samtools==1.18
+  # telescope's Python interpreter (same 3.10 patch as the other envs)
+  - python=3.10.8

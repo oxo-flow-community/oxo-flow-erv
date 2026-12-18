@@ -5,20 +5,25 @@ channels:
 dependencies:
   # SQuIRE 0.9.9.92 is python 2 only (the earlier python=3.10 pin made the
   # environment unsolvable before anything else was even considered).
-  - python=2.7
-  # Versions SQuIRE 0.9.9.92 works with. bedtools=2.31.1 (the earlier pin)
-  # conflicts with the bedtools 2.25.0 that SQuIRE itself requires.
+  # Every direct dependency is an exact version pin: conda's `name=version`
+  # operator is a prefix match, so the full patch/pre-release version is given
+  # explicitly (2.7.15 is the newest 2.7 available on conda-forge linux-64).
+  - python=2.7.15
+  # Versions SQuIRE 0.9.9.92 works with (its README tested stringtie 1.3.3b and
+  # bedtools 2.25.0; bedtools 2.31.1 conflicts with the bedtools 2.25.0 that
+  # SQuIRE itself requires).
   - bedtools=2.25.0
-  - samtools=1.15
-  - stringtie
-  - pyfaidx=0.5.9
-  - six
+  - samtools=1.15.1
+  - stringtie=1.3.3b
+  - pyfaidx=0.5.9.5
+  - six=1.16.0
   # SQuIRE is deliberately not a conda dependency: its bioconda recipe requires
   # r-base 3.4.1, which needs icu 54 -- a package that is no longer published --
   # so `conda install squire` cannot solve for anyone. The package is pure
   # Python; install the same upstream commit the bioconda 0.9.9.92 noarch
   # package (885bf4d) was built from via pip so `conda env create` produces a
-  # complete environment (env-prebuild only creates from the spec).
+  # complete environment (env-prebuild only creates from the spec). The git
+  # revision is a full 40-hex commit, not a mutable branch or tag.
   - pip=20.0.2
   - pip:
       - git+https://github.com/wyang17/SQuIRE.git@885bf4d39cdb98c13036a9019bad12c52f4fd790

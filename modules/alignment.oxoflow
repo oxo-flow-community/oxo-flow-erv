@@ -9,7 +9,7 @@
 # the same bam/{sample}/{sample}.sorted.bam in both cases.
 #
 # Versions and parameters follow the TCASIA alignment stage the source pipeline
-# was aligned to (fastp 0.23.4, STAR 2.7.7a, samtools 1.15, subread 2.0.1).
+# was aligned to (fastp 0.23.4, STAR 2.7.7a, samtools 1.15.1, subread 2.0.1).
 
 [workflow]
 name = "erv-alignment"
@@ -33,7 +33,9 @@ output = [
 ]
 log = "{config.out_dir}/logs/fastp/{group}/{sample}.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]} {output[1]} {output[2]} {output[3]}
 fastp -i {input[0]} -I {input[1]} -o {output[0]} -O {output[1]} \
     --html {output[2]} --json {output[3]} \
     --length_required {config.fastp_min_length} \
@@ -42,6 +44,7 @@ fastp -i {input[0]} -I {input[1]} -o {output[0]} -O {output[1]} \
     --n_base_limit {config.fastp_n_base_limit} \
     --detect_adapter_for_pe \
     --thread {threads} > {log} 2>&1
+test -s {output[0]} && test -s {output[1]} && test -s {output[2]} && test -s {output[3]}
 """
 
 [rules.resources]
@@ -62,7 +65,9 @@ output = [
 ]
 log = "{config.out_dir}/logs/fastp/{group}/{sample}.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]} {output[1]} {output[2]}
 fastp -i {input[0]} -o {output[0]} \
     --html {output[1]} --json {output[2]} \
     --length_required {config.fastp_min_length} \
@@ -70,6 +75,7 @@ fastp -i {input[0]} -o {output[0]} \
     --unqualified_percent_limit {config.fastp_unqualified_percent_limit} \
     --n_base_limit {config.fastp_n_base_limit} \
     --thread {threads} > {log} 2>&1
+test -s {output[0]} && test -s {output[1]} && test -s {output[2]}
 """
 
 [rules.resources]
@@ -93,8 +99,9 @@ output = [
 ]
 log = "{config.out_dir}/logs/star/{group}/{sample}.log"
 shell = """
-set -eo pipefail
+set -euo pipefail
 L={log}; mkdir -p {config.out_dir}/star/{group}/{sample} "${L%/*}"
+rm -f {output[0]} {output[1]}
 RAM={config.star_limit_bam_sort_ram}
 RAM_ARG=""
 [ "$RAM" -gt 0 ] && RAM_ARG="--limitBAMsortRAM $RAM"
@@ -114,6 +121,7 @@ STAR --runThreadN {threads} \
      --quantMode GeneCounts \
      $RAM_ARG > {log} 2>&1
 mv -f {config.out_dir}/star/{group}/{sample}/{sample}_Aligned.out.bam {output[0]}
+test -s {output[0]} && test -s {output[1]}
 """
 
 [rules.resources]
@@ -137,8 +145,9 @@ output = [
 ]
 log = "{config.out_dir}/logs/star/{group}/{sample}.log"
 shell = """
-set -eo pipefail
+set -euo pipefail
 L={log}; mkdir -p {config.out_dir}/star/{group}/{sample} "${L%/*}"
+rm -f {output[0]} {output[1]}
 RAM={config.star_limit_bam_sort_ram}
 RAM_ARG=""
 [ "$RAM" -gt 0 ] && RAM_ARG="--limitBAMsortRAM $RAM"
@@ -158,6 +167,7 @@ STAR --runThreadN {threads} \
      --quantMode GeneCounts \
      $RAM_ARG > {log} 2>&1
 mv -f {config.out_dir}/star/{group}/{sample}/{sample}_Aligned.out.bam {output[0]}
+test -s {output[0]} && test -s {output[1]}
 """
 
 [rules.resources]
@@ -177,13 +187,22 @@ output = [
 ]
 log = "{config.out_dir}/logs/samtools/{group}/{sample}.sort.log"
 shell = """
-set -eo pipefail
-D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}" {config.out_dir}/_tmp
+set -euo pipefail
+OUT="{output[0]}"
+IDX="{output[1]}"
+L="{log}"
+TMP="{config.out_dir}/_tmp/{group}.{sample}.sort"
+cleanup() {
+    rm -f "$TMP".*
+}
+trap cleanup EXIT
+mkdir -p {config.out_dir}/_tmp "${L%/*}"
+rm -f "$OUT" "$IDX" "$TMP".*
 # -m 512M: sort's default 768M per thread over-allocates on many-core boxes
-samtools sort -@ {threads} -m 2G -T {config.out_dir}/_tmp/{group}.{sample}.sort \
-    -o {output[0]} {input[0]} > {log} 2>&1
-samtools index -@ {threads} {output[0]} {output[1]} >> {log} 2>&1
-rm -f {config.out_dir}/_tmp/{group}.{sample}.sort.*
+samtools sort -@ {threads} -m 2G -T "$TMP" -o "$OUT" {input[0]} > "$L" 2>&1
+test -s "$OUT"
+samtools index -@ {threads} "$OUT" "$IDX" >> "$L" 2>&1
+test -s "$IDX"
 """
 
 [rules.resources]
@@ -204,7 +223,9 @@ input = [
 output = ["{config.out_dir}/gene_counts/{group}/{sample}/{sample}_featureCounts.txt"]
 log = "{config.out_dir}/logs/featurecounts/{group}/{sample}.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]}
 # -s 0 on purpose: the source pipeline's TCASIA-compatible gene matrices were
 # built unstranded, so new samples stay comparable with them.
 # -O: count a read for every gene it overlaps. Without it, shared reads are
@@ -212,6 +233,7 @@ D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 # AP002990.1 on the same strand and lost almost all of its reads.
 featureCounts -T {threads} -p -O -s 0 -t exon -g gene_id \
     -a {input[1]} -o {output[0]} {input[0]} > {log} 2>&1
+test -s {output[0]}
 """
 
 [rules.resources]
@@ -231,10 +253,13 @@ input = [
 output = ["{config.out_dir}/gene_counts/{group}/{sample}/{sample}_featureCounts.txt"]
 log = "{config.out_dir}/logs/featurecounts/{group}/{sample}.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]}
 # -s 0 and -O on purpose (see featurecounts_pe)
 featureCounts -T {threads} -O -s 0 -t exon -g gene_id \
     -a {input[1]} -o {output[0]} {input[0]} > {log} 2>&1
+test -s {output[0]}
 """
 
 [rules.resources]
