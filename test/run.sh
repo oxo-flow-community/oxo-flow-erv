@@ -80,7 +80,19 @@ python3 test/test_family_filter.py
 echo "==> aggregation schema (cohort column, per-cohort products)"
 python3 test/test_aggregate.py
 
-echo "==> workflow hygiene (group-scoped scratch, read length, strict shells, metadata)"
+echo "==> workflow hygiene (group-scoped scratch, read length, strict shells, provenance, metadata)"
 python3 test/test_workflow_hygiene.py
+
+echo "==> environment pin audit (static exact pins; conda linux-64 dry-run solve when available)"
+python3 test/test_env_pins.py
+
+echo "==> script branch behavior (region conventions, squire build, ERVmap/Aggregate/Merge branches)"
+python3 test/test_scripts_behavior.py
+
+echo "==> rule shell boundary-stub execution (gated branches, provenance, failure/rerun cleanup)"
+python3 test/test_rules_execution.py
+
+echo "==> mutation/revert sensitivity"
+python3 test/test_mutations.py
 
 echo "PASS"

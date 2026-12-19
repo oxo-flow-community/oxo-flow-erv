@@ -5,6 +5,6 @@ channels:
 dependencies:
   # ERVmap "Finding ERVs" step: bedtools coverage -sorted
   - bedtools=2.31.1
-  - samtools=1.15
+  - samtools=1.15.1
   # contig-name guard on the ERVmap BED
-  - python=3.10
+  - python=3.10.8

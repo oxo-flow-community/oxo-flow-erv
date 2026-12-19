@@ -5,4 +5,4 @@ channels:
 dependencies:
   # annotation builders, ERVmap normalisation and the aggregation scripts
   # (standard library only — no pandas/scipy needed)
-  - python=3.10
+  - python=3.10.8

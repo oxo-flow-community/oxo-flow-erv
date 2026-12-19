@@ -30,15 +30,15 @@
   ],
   "rule_count": 22,
   "tools": ["fastp", "star", "samtools", "subread", "bedtools", "ervmap", "telescope", "tetranscripts", "squire", "python"],
-  "description": "RNA-seq from FASTQ to a comparable ERV expression table. fastp trims and STAR aligns; four published tools quantify endogenous retroviruses on one RepeatMasker-derived annotation (ERVmap at provirus level from the official 3,220-provirus BED, Telescope and TEtranscripts at locus level, SQuIRE at locus and subfamily level). The ERV definition passes the four certain RepeatMasker ERV families plus the uncertain ERV1?/ERVL? families, reproducing the source dictionary's 693,078 primary-assembly loci / 550 subfamilies; featureCounts gives gene counts from the same BAMs; the aggregation layer writes a unified long table, per-sample QC and per-subfamily cross-tool evidence. Sample groups (cohorts) are a first-class directory level, and ERVmap is computed here instead of imported, with guards for the BED chromosome-name and contig-order pitfalls. ERVmap is quantified here instead of imported, using the official wrapper's STAR parameters and bedtools coverage step. Paired- and single-end layouts are both supported.",
+  "description": "RNA-seq from FASTQ to a comparable ERV expression table. fastp trims the reads; STAR aligns the trimmed reads; four published tools then quantify endogenous retroviruses on one RepeatMasker-derived annotation, all from the same trimmed read set (ERVmap at provirus level from the official 3,220-provirus BED with its own strict-unique STAR alignment + bedtools coverage, Telescope and TEtranscripts at locus level on the shared coordinate-sorted STAR BAM, SQuIRE at locus and subfamily level on the same BAM). The ERV definition passes the four certain RepeatMasker ERV families plus the uncertain ERV1?/ERVL? families, reproducing the source dictionary's 693,078 primary-assembly loci / 550 subfamilies; featureCounts gives gene counts from the same BAM; the aggregation layer writes a unified long table, per-sample QC and per-subfamily cross-tool evidence. Sample groups (cohorts) are a first-class directory level, and ERVmap is computed here instead of imported, with guards for the BED chromosome-name and contig-order pitfalls. The SQuIRE clean_folder and fetch names are fixed to hg38; paired- and single-end layouts are both supported.",
   "installation": {
     "engine": "oxo-flow >= 0.13.1",
-    "toolchain": "conda envs — pinned versions (fastp 0.23.4, STAR 2.7.7a, samtools 1.15/1.18, subread 2.0.1, bedtools 2.31.1, telescope 1.0.3, tetranscripts 2.2.3, squire 0.9.9.92, python 3.10; conda-forge + bioconda)",
+    "toolchain": "conda envs — exact version pins (fastp 0.23.4, STAR 2.7.7a, samtools 1.15.1, samtools 1.18 for Telescope, subread 2.0.1, bedtools 2.31.1, telescope 1.0.3, numpy 1.23.5, tetranscripts 2.2.3, python 3.10.8; SQuIRE 0.9.9.92 at commit 885bf4d39cdb98c13036a9019bad12c52f4fd790 with python 2.7.15, bedtools 2.25.0, samtools 1.15.1, stringtie 1.3.3b, pyfaidx 0.5.9.5, six 1.16.0, pip 20.0.2; conda-forge + bioconda)",
     "requirements": [
-      "GRCh38 genome FASTA, GENCODE GTF, UCSC hg38_rmsk.txt and the official ERVmap BED with a chr prefix (3,220 proviruses)",
+      "GRCh38/hg38 genome FASTA, GENCODE GTF, UCSC hg38_rmsk.txt and the official ERVmap BED with a chr prefix (3,220 proviruses)",
       "reads at reads_dir/<sample>_1.fastq.gz (+ _2.fastq.gz for layout = \"pe\") for every sample in [[sample_groups]]",
       "compute: up to 10 threads per rule (STAR), 32 GB for STAR",
-      "conda or mamba at runtime to create the pinned envs/*.yaml environments"
+      "conda or mamba at runtime to create the exact-pinned envs/*.yaml environments"
     ]
   },
   "repo_url": "https://github.com/oxo-flow-community/oxo-flow-erv",

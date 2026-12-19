@@ -2,12 +2,16 @@
 #
 # One DAG, four tools on one annotation:
 #
-#   FASTQ -> fastp -> STAR -> samtools sort/index ------------> featureCounts
-#                          |-> ERVmap   (strict unique STAR + bedtools coverage)
-#                          |-> Telescope (collate + EM assignment)
-#                          |-> TEcount   (gene + TE competition)
-#                          |-> SQuIRE    (Count on a pre-built clean_folder)
-#                                   \-> aggregate (long table, QC, evidence)
+#   FASTQ -> fastp -> STAR -> samtools sort/index -> featureCounts
+#             |          |-> Telescope (collate + EM assignment)
+#             |          |-> TEcount   (gene + TE competition)
+#             |          |-> SQuIRE    (Count on a pre-built clean_folder)
+#             |-> ERVmap (its own strict unique STAR + bedtools coverage)
+#   Telescope + TEcount + SQuIRE + ERVmap -> aggregate (long table, QC, evidence)
+#
+# All four tools quantify the same fastp-trimmed read set: ERVmap aligns the
+# trimmed FASTQ with its strict-unique STAR parameters, while Telescope,
+# TEcount and SQuIRE count the shared coordinate-sorted STAR BAM.
 #
 # Run one stage only with -t: `oxo-flow run main.oxoflow -t ervmap` (rule names
 # are namespaced alignment::* / annotation::* / ervmap::* / telescope::* /
@@ -104,8 +108,10 @@ telescope_ncpu = 1
 # The upstream source default (and `squire Count --read_length 36` in its rerun
 # scripts) is 36; set this to your actual read length for a production run.
 squire_read_length = 100
-# Genome build label passed to `squire Count --build`; hg38 for this workflow.
-squire_build = "hg38"
+# SQuIRE's build label is fixed to hg38 (not configurable): this workflow's
+# references -- genome FASTA, rmsk table, gene GTF and the official ERVmap BED
+# -- are GRCh38/hg38, so the clean_folder names, fetch GTF and `Count --build`
+# must all be hg38.  make_squire_clean.py rejects any other build.
 # "on" patches a private copy of SQuIRE's Count.py once, because the stock
 # version raises ZeroDivisionError on samples whose reads are all uniquely
 # mapped (an empty temp file makes `awk 'FNR==NR'` drop every line). Set "off"

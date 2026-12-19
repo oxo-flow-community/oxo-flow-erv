@@ -13,6 +13,14 @@
 #   samtools index
 #   bedtools coverage -nonamecheck -a ERVmap.bed -b <bam> -counts -sorted
 #
+# Input provenance: ERVmap aligns the workflow's fastp-trimmed reads (the same
+# trimmed read set STAR aligned for Telescope/TEcount/SQuIRE), not the raw
+# FASTQ.  The official ERVmap wrapper trims adapters and low-quality bases
+# (btrim stage) before alignment, so trimming before STAR matches the tool's
+# intent and makes the four tools' counts comparable on the same read set.
+# The pipeline BAM is not reused because ERVmap's strict-unique, <=2% mismatch
+# STAR parameters are the method itself; only the trimmed input is shared.
+#
 # Four pitfalls are handled explicitly, because three of them fail silently:
 #
 #   * chromosome names.  The official BED has no "chr" prefix while a UCSC STAR
@@ -48,8 +56,8 @@ name = "ervmap_star_pe"
 when = "config.layout == 'pe'"
 description = "ERVmap alignment: unique, <=2% mismatch, coordinate-sorted (paired-end)"
 input = [
-    "{config.reads_dir}/{sample}_1.fastq.gz",
-    "{config.reads_dir}/{sample}_2.fastq.gz",
+    "{config.out_dir}/fastp/{group}/{sample}/{sample}.trim.R1.fastq.gz",
+    "{config.out_dir}/fastp/{group}/{sample}/{sample}.trim.R2.fastq.gz",
     "{config.star_index_dir}/genomeParameters.txt",
 ]
 output = [
@@ -58,8 +66,15 @@ output = [
 ]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.align.log"
 shell = """
-set -eo pipefail
+set -euo pipefail
 L={log}; mkdir -p {config.out_dir}/ervmap/{group}/{sample} "${L%/*}"
+TMP="{config.out_dir}/ervmap/{group}/{sample}/{sample}._STARtmp"
+cleanup() {
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+rm -rf "$TMP"
+rm -f {output[0]} {output[1]}
 RAM={config.ervmap_limit_bam_sort_ram}
 RAM_ARG=""
 [ "$RAM" -gt 0 ] && RAM_ARG="--limitBAMsortRAM $RAM"
@@ -76,7 +91,9 @@ STAR --genomeDir {config.star_index_dir} --runThreadN {threads} \
     $RAM_ARG \
     --outFileNamePrefix {config.out_dir}/ervmap/{group}/{sample}/{sample}. \
     > {log} 2>&1
+test -s {output[0]}
 samtools index -@ {threads} {output[0]} {output[1]} >> {log} 2>&1
+test -s {output[1]}
 """
 
 [rules.resources]
@@ -91,7 +108,7 @@ name = "ervmap_star_se"
 when = "config.layout == 'se'"
 description = "ERVmap alignment: unique, <=2% mismatch, coordinate-sorted (single-end)"
 input = [
-    "{config.reads_dir}/{sample}_1.fastq.gz",
+    "{config.out_dir}/fastp/{group}/{sample}/{sample}.trim.R1.fastq.gz",
     "{config.star_index_dir}/genomeParameters.txt",
 ]
 output = [
@@ -100,8 +117,15 @@ output = [
 ]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.align.log"
 shell = """
-set -eo pipefail
+set -euo pipefail
 L={log}; mkdir -p {config.out_dir}/ervmap/{group}/{sample} "${L%/*}"
+TMP="{config.out_dir}/ervmap/{group}/{sample}/{sample}._STARtmp"
+cleanup() {
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+rm -rf "$TMP"
+rm -f {output[0]} {output[1]}
 RAM={config.ervmap_limit_bam_sort_ram}
 RAM_ARG=""
 [ "$RAM" -gt 0 ] && RAM_ARG="--limitBAMsortRAM $RAM"
@@ -118,7 +142,9 @@ STAR --genomeDir {config.star_index_dir} --runThreadN {threads} \
     $RAM_ARG \
     --outFileNamePrefix {config.out_dir}/ervmap/{group}/{sample}/{sample}. \
     > {log} 2>&1
+test -s {output[0]}
 samtools index -@ {threads} {output[0]} {output[1]} >> {log} 2>&1
+test -s {output[1]}
 """
 
 [rules.resources]
@@ -138,7 +164,7 @@ input = [
 output = ["{config.out_dir}/ervmap/{group}/{sample}/{sample}ERVresults.txt"]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.count.log"
 shell = """
-set -eo pipefail
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 bedtools coverage -nonamecheck -a {input[1]} -b {input[0]} -counts -sorted \
     > {output[0]} 2> {log}
@@ -165,8 +191,11 @@ input = [
 output = ["{config.out_dir}/ervmap/{group}/{sample}/{sample}.locus.tsv"]
 log = "{config.out_dir}/logs/ervmap/{group}/{sample}.normalize.log"
 shell = """
+set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
+rm -f {output[0]}
 python3 scripts/normalize_ervmap.py {input[0]} {input[1]} {output[0]} 2> {log}
+test -s {output[0]}
 """
 
 [rules.resources]

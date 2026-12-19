@@ -13,6 +13,12 @@
 #     assignment".  The folder below contains exactly one symlink.
 #   * SQuIRE needs the FULL repeat annotation as its multi-mapper reference
 #     (clean_folder built from the unfiltered map), not the ERV subset.
+#
+# The build label is fixed to hg38: the workflow's references (genome FASTA,
+# rmsk table, gene GTF and the official ERVmap BED) are GRCh38/hg38, so the
+# clean_folder files, the staged fetch GTF and `Count --build` must all agree.
+# There is no squire_build config knob; make_squire_clean.py rejects any other
+# build rather than writing a mislabelled clean_folder.
 
 [workflow]
 name = "erv-squire"
@@ -30,7 +36,7 @@ input = [
     "{config.out_dir}/annotation/squire_clean/hg38_all.bed",
     "{config.out_dir}/annotation/squire_clean/hg38_all_copies.txt",
     # Count always reads a .gtf from --fetch_folder to quantify genes with
-    # Stringtie; stage config.gene_gtf there as <build>.gtf in a per-sample
+    # Stringtie; stage config.gene_gtf there as hg38.gtf in a per-sample
     # fetch folder so concurrent samples do not race on a shared symlink.
     "{config.gene_gtf}",
 ]
@@ -40,38 +46,51 @@ output = [
 ]
 log = "{config.out_dir}/logs/squire/{group}/{sample}.log"
 shell = """
-set -eo pipefail
+set -euo pipefail
 if ! command -v squire >/dev/null 2>&1; then
     echo "squire is not installed in this environment." >&2
     echo "Install it once with: bash scripts/install_squire.sh <env-prefix>" >&2
     echo "(its bioconda recipe cannot solve: r-base 3.4.1 needs icu 54)" >&2
     exit 1
 fi
-L={log}; mkdir -p {config.out_dir}/squire/{group}/{sample} {config.out_dir}/_tmp "${L%/*}"
-mkdir -p {config.out_dir}/squire/{group}/{sample}/map
-FETCH={config.out_dir}/squire/{group}/{sample}/fetch
+OUT="{config.out_dir}/squire/{group}/{sample}"
+L="{log}"
+CLEAN="{config.out_dir}/annotation/squire_clean"
+PATCH="{config.out_dir}/_squire_patched"
+PATCH_TMP="$PATCH.tmp.$$"
+TMP="{config.out_dir}/_tmp/{group}.{sample}.squire"
+STAGE="$TMP/count"
+cleanup() {
+    rm -rf "$TMP" "$PATCH_TMP"
+}
+trap cleanup EXIT
+mkdir -p "$OUT" "$OUT/map" {config.out_dir}/_tmp "${L%/*}"
+FETCH="$OUT/fetch"
 mkdir -p "$FETCH"
-ln -sfn "$(readlink -f {input[0]})" {config.out_dir}/squire/{group}/{sample}/map/{sample}.bam
-ln -sfn "$(readlink -f {config.gene_gtf})" "$FETCH/{config.squire_build}.gtf"
+rm -rf "$TMP" "$PATCH_TMP"
+mkdir -p "$STAGE"
+# Clear rule-scoped outputs up front: a failed --rerun must not leave a stale
+# table that looks like a fresh success.
+rm -f {output[0]} {output[1]}
+ln -sfn "$(readlink -f {input[0]})" "$OUT/map/{sample}.bam"
+ln -sfn "$(readlink -f {config.gene_gtf})" "$FETCH/hg38.gtf"
 # Stock Count.py separates unique from multi-mapping reads with
 #   awk 'FNR==NR{a[$4]++;next}!a[$4]{print $0}' dupe first
 # When dupe is empty (all reads uniquely mapped, or no pair within 500 bp),
 # awk sees one input stream, FNR==NR is true for every line of `first`, the
 # unique bed ends up empty and uniquecount() divides by zero. Patch a private
 # copy of the package once; `squire_patch = "off"` uses the env unchanged.
-PATCH={config.out_dir}/_squire_patched
 PATCH_ENV=""
 if [ "{config.squire_patch}" = "on" ]; then
     if [ ! -s "$PATCH/squire/Count.py" ]; then
         SRC=$(python -c "import squire,os;print(os.path.dirname(squire.__file__))")
-        T="$PATCH.tmp.$$"
-        rm -rf "$T" && mkdir -p "$T" "$PATCH"
-        cp -a "$SRC" "$T/squire"
-        sed -i 's/FNR==NR/FILENAME==ARGV[1]/g' "$T/squire/Count.py"
-        grep -q 'FILENAME==ARGV' "$T/squire/Count.py"
+        mkdir -p "$PATCH_TMP" "$PATCH"
+        cp -a "$SRC" "$PATCH_TMP/squire"
+        sed -i 's/FNR==NR/FILENAME==ARGV[1]/g' "$PATCH_TMP/squire/Count.py"
+        grep -q 'FILENAME==ARGV' "$PATCH_TMP/squire/Count.py"
         # Two jobs may build the patch at once; the loser keeps the winner's copy.
-        mv -T "$T/squire" "$PATCH/squire" 2>/dev/null || rm -rf "$T/squire"
-        rm -rf "$T"
+        mv -T "$PATCH_TMP/squire" "$PATCH/squire" 2>/dev/null || rm -rf "$PATCH_TMP/squire"
+        rm -rf "$PATCH_TMP"
         # Never run an unpatched Count.py: it dies with ZeroDivisionError on
         # samples whose reads are all uniquely mapped.
         grep -q 'FILENAME==ARGV' "$PATCH/squire/Count.py" || {
@@ -79,19 +98,23 @@ if [ "{config.squire_patch}" = "on" ]; then
     fi
     PATCH_ENV="PYTHONPATH=$PATCH"
 fi
-TMP={config.out_dir}/_tmp/{group}.{sample}.squire
-rm -rf "$TMP" && mkdir -p "$TMP"
 export TMPDIR="$TMP"
 env $PATCH_ENV squire Count \
-    --map_folder {config.out_dir}/squire/{group}/{sample}/map \
-    --clean_folder {config.out_dir}/annotation/squire_clean \
-    --count_folder {config.out_dir}/squire/{group}/{sample} \
+    --map_folder "$OUT/map" \
+    --clean_folder "$CLEAN" \
+    --count_folder "$STAGE" \
     --tempfolder "$TMP" \
     --fetch_folder "$FETCH" \
-    --build {config.squire_build} \
+    --build hg38 \
     --read_length {config.squire_read_length} \
-    --pthreads {threads} --name {sample} >> {log} 2>&1
-rm -rf "$TMP"
+    --pthreads {threads} --name {sample} >> "$L" 2>&1
+test -s "$STAGE/{sample}_TEcounts.txt" && test -s "$STAGE/{sample}_subFcounts.txt"
+# Publish only after a successful Count: a failed run leaves no partial
+# table at the declared output path.
+for f in "$STAGE"/*; do
+    if [ -e "$f" ]; then mv -f "$f" "$OUT"/; fi
+done
+test -s {output[0]} && test -s {output[1]}
 """
 
 [rules.resources]

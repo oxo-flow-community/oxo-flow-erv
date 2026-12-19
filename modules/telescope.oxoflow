@@ -27,20 +27,32 @@ input = [
 output = ["{config.out_dir}/telescope/{group}/{sample}/{sample}.report.tsv"]
 log = "{config.out_dir}/logs/telescope/{group}/{sample}.log"
 shell = """
-set -eo pipefail
-L={log}; mkdir -p {config.out_dir}/telescope/{group}/{sample} {config.out_dir}/_tmp "${L%/*}"
-TMP={config.out_dir}/_tmp/{group}.{sample}.telescope
-rm -rf "$TMP" && mkdir -p "$TMP"
+set -euo pipefail
+OUT="{config.out_dir}/telescope/{group}/{sample}"
+L="{log}"
+TMP="{config.out_dir}/_tmp/{group}.{sample}.telescope"
+STAGE="$TMP/out"
+cleanup() {
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+mkdir -p "$OUT" {config.out_dir}/_tmp "${L%/*}"
+rm -rf "$TMP"
+mkdir -p "$STAGE"
+# Stale outputs from a previous run must not masquerade as a fresh success.
+rm -f {output[0]}
 export TMPDIR="$TMP"
-samtools collate -@ {threads} -n 8 -l 6 -o "$TMP/collated.bam" {input[0]} >> {log} 2>&1
-telescope assign --outdir {config.out_dir}/telescope/{group}/{sample} \
+samtools collate -@ {threads} -n 8 -l 6 -o "$TMP/collated.bam" {input[0]} >> "$L" 2>&1
+test -s "$TMP/collated.bam"
+telescope assign --outdir "$STAGE" \
     --exp_tag {sample} \
     --ncpu {config.telescope_ncpu} \
     --max_iter {config.telescope_max_iter} \
     --theta_prior {config.telescope_theta_prior} \
-    "$TMP/collated.bam" {input[1]} >> {log} 2>&1
-mv -f {config.out_dir}/telescope/{group}/{sample}/{sample}-telescope_report.tsv {output[0]}
-rm -rf "$TMP"
+    "$TMP/collated.bam" {input[1]} >> "$L" 2>&1
+test -s "$STAGE/{sample}-telescope_report.tsv"
+mv -f "$STAGE/{sample}-telescope_report.tsv" {output[0]}
+test -s {output[0]}
 """
 
 [rules.resources]

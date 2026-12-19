@@ -32,6 +32,9 @@ import gzip
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from region_type import classify_region
+
 per_dir, outdir, min_count = sys.argv[1:4]
 min_count = float(min_count)
 expected = [t for t in (sys.argv[4].split(",") if len(sys.argv) > 4 else []) if t]
@@ -116,7 +119,7 @@ with gzip.open(f"{outdir}/aggregate/erv_subfamily_evidence.tsv.gz", "wt") as fo:
     fo.write("cohort\tsubfamily\tregion_type\tn_tools_support\tervmap_support\n")
     for (cohort, sf) in sorted(sup):
         tools = sup[(cohort, sf)]
-        reg = "internal" if sf.endswith("-int") else "ltr"
+        reg = classify_region(sf)
         n = len(tools & rmsk_tools)
         e = int("ervmap" in tools)
         fo.write(f"{cohort}\t{sf}\t{reg}\t{n}\t{e}\n")

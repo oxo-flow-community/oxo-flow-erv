@@ -55,7 +55,7 @@ chmod +x "$PREFIX/bin/squire"
 
 echo "==> python 2 runtime helpers"
 if ! "$PREFIX/bin/python" -c "import pyfaidx, six" >/dev/null 2>&1; then
-    "$PREFIX/bin/pip" install "pyfaidx==0.5.9" six
+    "$PREFIX/bin/pip" install "pyfaidx==0.5.9.5" "six==1.16.0"
 fi
 
 echo -n "installed: "
