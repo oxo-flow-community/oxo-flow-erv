@@ -55,6 +55,14 @@ OUT=$("$OXO" debug main.oxoflow 2>&1)
 grep -q "results/fastp/cohort_a/sample_01/" <<<"$OUT"
 grep -q "results/fastp/cohort_b/sample_02/" <<<"$OUT"
 
+echo "==> debug: aggregate manifest/active samples and FASTA-index locus wiring"
+grep -q -- '--manifest "cohort_a/sample_01,cohort_b/sample_02"' <<<"$OUT" \
+    || { echo "merge_aggregate manifest missing in debug output"; exit 1; }
+grep -q -- '--active-samples "sample_01,sample_02"' <<<"$OUT" \
+    || { echo "merge_aggregate active samples missing in debug output"; exit 1; }
+grep -q 'results/reference/genome.fa.fai' <<<"$OUT" \
+    || { echo "locus annotation rules missing FASTA index in debug output"; exit 1; }
+
 echo "==> ERVmap BED contig guard"
 printf 'chr1\t12000\nchr2\t8000\n' > /tmp/erv-fai-$$.fai
 python3 scripts/check_bed_contigs.py test/fixtures/reference/ERVmap.bed /tmp/erv-fai-$$.fai 2>/dev/null

@@ -78,6 +78,71 @@ MUTATIONS = [
         "module": "test_scripts_behavior.py",
         "selector": "AggregateAndMergeTest.test_aggregate_branches_and_numeric_counts",
     },
+    {
+        "name": "squire_pip_closure_pin_removed",
+        "path": "envs/squire.yaml",
+        "old": "  - cryptography==2.8\n",
+        "new": "",
+        "module": "test_env_pins.py",
+        "selector": "EnvPinStaticTest.test_squire_env_pins_stringtie_six_python_closure",
+    },
+    {
+        "name": "squire_pip_requirement_pin_removed",
+        "path": "envs/squire.yaml",
+        "old": "      - cryptography==2.8\n",
+        "new": "",
+        "module": "test_env_pins.py",
+        "selector": "EnvPinStaticTest.test_squire_env_pins_stringtie_six_python_closure",
+    },
+    {
+        "name": "squire_pip_commit_mutable",
+        "path": "envs/squire.yaml",
+        "old": "@885bf4d39cdb98c13036a9019bad12c52f4fd790",
+        "new": "@main",
+        "module": "test_env_pins.py",
+        "selector": "EnvPinStaticTest.test_all_env_specs_have_exact_pins",
+    },
+    {
+        "name": "aggregate_manifest_and_stale_cleanup_removed",
+        "path": "scripts/merge_expression.py",
+        "old": (
+            "allowed = expected_set\n"
+            "removed = []\n"
+            "for stale in sorted(glob.glob(os.path.join(per_dir_abs, \"*\", \"*.long.tsv.gz\"))):\n"
+            "    if os.path.normpath(stale) not in allowed:\n"
+            "        os.unlink(stale)\n"
+            "        removed.append(stale)\n"
+            "if os.path.isdir(per_dir_abs):\n"
+            "    for group_dir in sorted(glob.glob(os.path.join(per_dir_abs, \"*\"))):\n"
+            "        if os.path.isdir(group_dir) and not os.listdir(group_dir):\n"
+            "            os.rmdir(group_dir)\n"
+            "\n"
+            "files = [expected_paths[entry] for entry in entries]\n"
+        ),
+        "new": (
+            "allowed = set()\n"
+            "removed = []\n"
+            "files = sorted(glob.glob(os.path.join(per_dir_abs, \"*\", \"*.long.tsv.gz\")))\n"
+        ),
+        "module": "test_aggregate.py",
+        "selector": "AggregateSchemaTest.test_removed_sample_and_group_rerun_excludes_and_cleans_stale",
+    },
+    {
+        "name": "build_locus_ignores_fasta_contig_order",
+        "path": "scripts/build_locus_from_rmsk.py",
+        "old": "    if contig_rank is None:\n        return (chrom, start, end, rep, strand)",
+        "new": "    if contig_rank is None or True:\n        return (chrom, start, end, rep, strand)",
+        "module": "test_scripts_behavior.py",
+        "selector": "RegionAndCleanTest.test_build_locus_uses_fasta_contig_order_not_lexicographic",
+    },
+    {
+        "name": "aggregate_manifest_config_drift",
+        "path": "main.oxoflow",
+        "old": 'aggregate_samples = "cohort_a/sample_01,cohort_b/sample_02"',
+        "new": 'aggregate_samples = "cohort_a/sample_01"',
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_aggregate_manifest_matches_sample_groups",
+    },
 ]
 
 

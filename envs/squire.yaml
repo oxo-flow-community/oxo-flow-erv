@@ -17,15 +17,48 @@ dependencies:
   - stringtie=1.3.3b
   - pyfaidx=0.5.9.5
   - six=1.16.0
+  # SQuIRE 0.9.9.92's setup.py declares install_requires =
+  # ["pyfaidx", "urllib3[secure]", "six"].  Pin the COMPLETE urllib3[secure]
+  # closure (and its transitive dependencies) as exact conda packages so the
+  # pip step has nothing left to resolve from PyPI; this is the Python 2.7
+  # closure that conda-forge's linux-64 resolver selects for these exact pins.
+  - urllib3=1.25.8
+  - certifi=2019.9.11
+  - cryptography==2.8
+  - cffi=1.14.0
+  - pycparser==2.19
+  - enum34=1.1.10
+  - idna==2.9
+  - ipaddress=1.0.18
+  - pyopenssl=19.1.0
+  - pysocks=1.7.1
   # SQuIRE is deliberately not a conda dependency: its bioconda recipe requires
   # r-base 3.4.1, which needs icu 54 -- a package that is no longer published --
   # so `conda install squire` cannot solve for anyone. The package is pure
   # Python; install the same upstream commit the bioconda 0.9.9.92 noarch
   # package (885bf4d) was built from via pip so `conda env create` produces a
   # complete environment (env-prebuild only creates from the spec). The git
-  # revision is a full 40-hex commit, not a mutable branch or tag.
+  # revision is a full 40-hex commit, not a mutable branch or tag. Because all
+  # dependencies (including extras) are satisfied by the exact conda pins above,
+  # pip installs only this immutable commit and resolves no unpinned wheel.
   - pip=20.0.2
   - pip:
+      # Mirror the Python 2 closure as exact pip pins too.  conda env create
+      # invokes `pip install -U -r ...`, so listing the same versions here
+      # prevents pip from upgrading a conda-pinned dependency and makes the
+      # pip requirements file itself a complete, self-contained closure.
+      - pyfaidx==0.5.9.5
+      - six==1.16.0
+      - urllib3==1.25.8
+      - certifi==2019.9.11
+      - cryptography==2.8
+      - cffi==1.14.0
+      - pycparser==2.19
+      - enum34==1.1.10
+      - idna==2.9
+      - ipaddress==1.0.18
+      - pyOpenSSL==19.1.0
+      - PySocks==1.7.1
       - git+https://github.com/wyang17/SQuIRE.git@885bf4d39cdb98c13036a9019bad12c52f4fd790
   # scripts/install_squire.sh remains as a manual fallback for environments
   # created without the pip section (e.g. pre-existing prefixes).

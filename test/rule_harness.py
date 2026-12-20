@@ -28,8 +28,44 @@ TOOL_NAMES = ["STAR", "samtools", "telescope", "TEcount", "squire",
               "fastp", "featureCounts", "bedtools"]
 
 
+def parse_sample_groups():
+    """Read [[sample_groups]] blocks from main.oxoflow as {group: [sample]}."""
+    groups = {}
+    in_group = False
+    name = None
+    samples = None
+    for line in MAIN.read_text().splitlines():
+        s = line.strip()
+        if s == "[[sample_groups]]":
+            if name is not None and samples is not None:
+                groups[name] = samples
+            in_group, name, samples = True, None, None
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            if in_group and name is not None and samples is not None:
+                groups[name] = samples
+            in_group = False
+            continue
+        if not in_group:
+            continue
+        m = re.match(r'^name\s*=\s*"([^"]+)"', s)
+        if m:
+            name = m.group(1)
+            continue
+        m = re.match(r'^samples\s*=\s*\[(.*)\]', s)
+        if m:
+            samples = re.findall(r'"([^"]+)"', m.group(1))
+    if in_group and name is not None and samples is not None:
+        groups[name] = samples
+    return groups
+
+
 def parse_config():
-    """Read the flat [config] defaults from main.oxoflow as {key: str}."""
+    """Read the flat [config] defaults from main.oxoflow as {key: str}.
+
+    Also injects the engine-derived `samples_list` (comma-joined, sorted,
+    deduplicated sample ids) that oxo-flow exposes as config.samples_list.
+    """
     config = {}
     in_config = False
     for line in MAIN.read_text().splitlines():
@@ -46,6 +82,11 @@ def parse_config():
         m = re.match(r"^([A-Za-z0-9_]+)\s*=\s*(-?\d+(?:\.\d+)?)\s*(?:#.*)?$", s)
         if m:
             config[m.group(1)] = m.group(2)
+    groups = parse_sample_groups()
+    all_samples = sorted({sample for samples in groups.values() for sample in samples})
+    config["samples_list"] = ",".join(all_samples)
+    for group, samples in groups.items():
+        config["samples_" + group] = ",".join(samples)
     return config
 
 
@@ -207,7 +248,7 @@ elif TOOL == "samtools":
     elif sub == "faidx":
         out = opt("-o")
         pos = positionals(("-o",))
-        lines = ["chr1\\t12000\\t0\\t12000\\t12001\\n", "chr2\\t8000\\t0\\t8000\\t8001\\n"]
+        lines = []
         if pos:
             try:
                 for line in open(pos[-1]):
@@ -216,6 +257,8 @@ elif TOOL == "samtools":
                         lines.append(f"{name}\\t1000\\t0\\t1000\\t1001\\n")
             except OSError:
                 pass
+        if not lines:
+            lines = ["chr1\\t12000\\t0\\t12000\\t12001\\n", "chr2\\t8000\\t0\\t8000\\t8001\\n"]
         touch(out, "".join(lines))
 
 elif TOOL == "telescope":

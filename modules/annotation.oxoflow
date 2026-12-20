@@ -57,7 +57,10 @@ conda = "envs/samtools.yaml"
 [[rules]]
 name = "build_locus_gtf"
 description = "Build the ERV locus GTF, exon GTF and map from the RepeatMasker table"
-input = ["{config.rmsk_table}"]
+input = [
+    "{config.rmsk_table}",
+    "{config.out_dir}/reference/genome.fa.fai",
+]
 output = [
     "{config.out_dir}/annotation/te_locus.gtf",
     "{config.out_dir}/annotation/te_locus.exon.gtf",
@@ -69,7 +72,7 @@ set -euo pipefail
 D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 rm -f {output[0]} {output[1]} {output[2]}
 python3 scripts/build_locus_from_rmsk.py {input[0]} "{config.erv_families}" \
-    {output[0]} {output[2]} {output[1]} "{config.chroms}" 2> {log}
+    {output[0]} {output[2]} {output[1]} "{config.chroms}" {input[1]} 2> {log}
 test -s {output[0]} && test -s {output[1]} && test -s {output[2]}
 """
 
@@ -82,7 +85,10 @@ conda = "envs/python.yaml"
 [[rules]]
 name = "build_full_locus_map"
 description = "Build the unfiltered repeat map (SQuIRE reference)"
-input = ["{config.rmsk_table}"]
+input = [
+    "{config.rmsk_table}",
+    "{config.out_dir}/reference/genome.fa.fai",
+]
 output = ["{config.out_dir}/annotation/te_locus_map_full.tsv"]
 log = "{config.out_dir}/logs/annotation/build_full_locus_map.log"
 shell = """
@@ -91,7 +97,7 @@ D={output[0]}; L={log}; mkdir -p "${D%/*}" "${L%/*}"
 rm -f {output[0]}
 # "-" as family list disables the filter; "-" as GTF/EXON skips writing them
 python3 scripts/build_locus_from_rmsk.py {input[0]} - - {output[0]} - \
-    "{config.chroms}" 2> {log}
+    "{config.chroms}" {input[1]} 2> {log}
 test -s {output[0]}
 """
 

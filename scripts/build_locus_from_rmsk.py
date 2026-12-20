@@ -8,12 +8,17 @@ merging rules are hand-made and cannot be reproduced, and fragments can always
 be aggregated upward while merged loci cannot be split back.
 
 Usage:
-  build_locus_from_rmsk.py RMSK FAMILIES GTF MAP EXON [CHROMS]
+  build_locus_from_rmsk.py RMSK FAMILIES GTF MAP EXON [CHROMS] [FAI]
 
   RMSK      UCSC rmsk table (hg38_rmsk.txt, 17 columns, 0-based coords)
   FAMILIES  comma-separated repFamily values to keep ("-" keeps every family)
   GTF/MAP/EXON  output paths, "-" to skip one of them
   CHROMS    regex of accepted chromosomes, default ^chr([0-9]+|X|Y)$
+  FAI       FASTA index whose contig order defines the output order (GFF/GTF
+            and BED consumers such as TEcount/featureCounts expect reference
+            contig order); "-" or omitted falls back to lexicographic order
+            for standalone use. Every accepted contig must be in the index
+            when FAI is supplied.
 
 RMSK columns used (0-based): 2 milliDiv, 5 genoName, 6 genoStart, 7 genoEnd,
 9 strand, 10 repName, 11 repClass, 12 repFamily.
@@ -37,6 +42,7 @@ from region_type import classify_region
 
 rmsk_in, families_in, gtf_out, map_out, exon_out = sys.argv[1:6]
 chrom_re = re.compile(sys.argv[6] if len(sys.argv) > 6 else r"^chr([0-9]+|X|Y)$")
+fai_in = sys.argv[7] if len(sys.argv) > 7 else "-"
 
 families = None if families_in == "-" else set(families_in.split(","))
 
@@ -55,6 +61,35 @@ with open(rmsk_in) as fh:
         # duplicate rows appear in some rmsk dumps; keep the first one
         recs.setdefault((rep, chrom, start, end, strand), (fam, cls, md))
 
+contig_rank = None
+if fai_in != "-":
+    contig_rank = {}
+    with open(fai_in) as fh:
+        for line in fh:
+            fields = line.split()
+            if not fields:
+                continue
+            if fields[0] in contig_rank:
+                sys.exit(f"ERROR: duplicate contig {fields[0]!r} in FASTA index {fai_in}")
+            contig_rank[fields[0]] = len(contig_rank)
+    if not contig_rank:
+        sys.exit(f"ERROR: empty FASTA index {fai_in}")
+    missing = sorted({key[1] for key in recs} - set(contig_rank))
+    if missing:
+        sys.exit(
+            "ERROR: RepeatMasker contig(s) absent from FASTA index {}: {}".format(
+                fai_in, ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else "")
+            )
+        )
+
+
+def locus_sort_key(item):
+    rep, chrom, start, end, strand = item[0]
+    if contig_rank is None:
+        return (chrom, start, end, rep, strand)
+    return (contig_rank[chrom], start, end, rep, strand)
+
+
 fo = open(gtf_out, "w") if gtf_out != "-" else None
 fe = open(exon_out, "w") if exon_out != "-" else None
 n_int = 0
@@ -62,7 +97,7 @@ with open(map_out, "w") as fm:
     fm.write("locus_id\tsubfamily\tfamily\trep_class\tregion_type\t"
              "chr\tstart\tend\tstrand\tmilli_div\n")
     for (rep, chrom, start, end, strand), (fam, cls, md) in sorted(
-        recs.items(), key=lambda kv: (kv[0][1], kv[0][2], kv[0][3])
+        recs.items(), key=locus_sort_key
     ):
         locus = f"{rep}__{chrom}_{start}_{end}_{strand}"
         # RepeatMasker/RepBase internal models use -int or -I/_I suffixes;

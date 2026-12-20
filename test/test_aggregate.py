@@ -81,6 +81,29 @@ def read_tsv(path):
         return list(csv.DictReader(fh, delimiter="\t"))
 
 
+def merge_cmd(outdir, entries, active_samples=None, expected_tools="",
+              inputs=None):
+    per = Path(outdir) / "aggregate" / "per_sample"
+    cmd = [sys.executable, str(MERGE), str(per), str(outdir), "2"]
+    if expected_tools:
+        cmd.append(expected_tools)
+    cmd += ["--manifest", ",".join(f"{g}/{s}" for g, s in entries)]
+    if active_samples is not None:
+        cmd += ["--active-samples", ",".join(active_samples)]
+    selected = ([str(per / g / f"{s}.long.tsv.gz") for g, s in entries]
+                if inputs is None else inputs)
+    if selected:
+        cmd += ["--input"] + selected
+    return cmd
+
+
+def write_stale_long(path, group, sample, feature="STALE_SF"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt") as fh:
+        fh.write("tool\tcohort\tsample\tlevel\tfeature\tregion_type\tcount\tmilli_div\n")
+        fh.write(f"telescope\t{group}\t{sample}\tsubfamily\t{feature}\tltr\t999\t\n")
+
+
 class AggregateSchemaTest(unittest.TestCase):
     def test_tables_use_the_upstream_cohort_column(self):
         # Arrange
@@ -99,8 +122,7 @@ class AggregateSchemaTest(unittest.TestCase):
             with gzip.open(long_path, "rt") as fh:
                 header = fh.readline().rstrip("\n")
             subprocess.run(
-                [sys.executable, str(MERGE), str(outdir / "aggregate" / "per_sample"),
-                 str(outdir), "2"],
+                merge_cmd(outdir, [(COHORT, SAMPLE)], active_samples=[SAMPLE]),
                 check=True, capture_output=True,
             )
 
@@ -138,8 +160,8 @@ class AggregateSchemaTest(unittest.TestCase):
 
             # Act
             subprocess.run(
-                [sys.executable, str(MERGE), str(outdir / "aggregate" / "per_sample"),
-                 str(outdir), "2"],
+                merge_cmd(outdir, [("cohort_a", SAMPLE), ("cohort_b", SAMPLE)],
+                          active_samples=[SAMPLE]),
                 check=True, capture_output=True,
             )
 
@@ -164,9 +186,85 @@ class AggregateSchemaTest(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 subprocess.run(
                     [sys.executable, str(MERGE), str(Path(tmp) / "per_sample"),
-                     str(Path(tmp) / "results"), "2"],
+                     str(Path(tmp) / "results"), "2",
+                     "--manifest", f"{COHORT}/{SAMPLE}",
+                     "--active-samples", SAMPLE,
+                     "--input", str(per_dir / f"{SAMPLE}.long.tsv.gz")],
                     check=True, capture_output=True,
                 )
+
+
+    def test_removed_sample_and_group_rerun_excludes_and_cleans_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outdir = Path(tmp) / "results"
+            entries = [("cohort_a", "sample_01"), ("cohort_b", "sample_02")]
+            for group, sample in entries:
+                write_tree(outdir, group, sample)
+                subprocess.run(
+                    [sys.executable, str(AGGREGATE), str(outdir), group, sample,
+                     str(outdir / "annotation" / "te_locus_map.tsv"),
+                     str(outdir / "annotation" / "ervmap_annotation.tsv")],
+                    check=True, capture_output=True,
+                )
+            per = outdir / "aggregate" / "per_sample"
+            stale_sample = per / "cohort_b" / "sample_old.long.tsv.gz"
+            stale_group = per / "cohort_removed" / "sample_01.long.tsv.gz"
+            write_stale_long(stale_sample, "cohort_b", "sample_old")
+            write_stale_long(stale_group, "cohort_removed", "sample_01")
+
+            proc = subprocess.run(
+                merge_cmd(outdir, entries, active_samples=["sample_01"],
+                          expected_tools="telescope,tetranscripts,squire,ervmap",
+                          inputs=[]),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+            rows = read_tsv(outdir / "aggregate" / "erv_expression_long.tsv.gz")
+            self.assertEqual({(r["cohort"], r["sample"]) for r in rows},
+                             {("cohort_a", "sample_01")})
+            self.assertNotIn("STALE_SF", {r["feature"] for r in rows})
+            qc = read_tsv(outdir / "aggregate" / "qc_per_sample.tsv")
+            self.assertEqual({(r["cohort"], r["sample"]) for r in qc},
+                             {("cohort_a", "sample_01")})
+            self.assertEqual(len(qc), 4)
+            evid = read_tsv(outdir / "aggregate" / "erv_subfamily_evidence.tsv.gz")
+            self.assertNotIn("STALE_SF", {r["subfamily"] for r in evid})
+            self.assertEqual({r["cohort"] for r in evid}, {"cohort_a"})
+            self.assertTrue((per / "cohort_a" / "sample_01.long.tsv.gz").is_file())
+            self.assertFalse(stale_sample.exists(), "stale sample table was not removed")
+            self.assertFalse(stale_group.exists(), "stale cohort table was not removed")
+            self.assertFalse((per / "cohort_removed").exists())
+            self.assertFalse((per / "cohort_b").exists(), "empty stale cohort dir survived")
+
+            # A manifest that disagrees with the active engine sample list must
+            # fail closed, and must not delete anything before validating.
+            write_stale_long(stale_group, "cohort_removed", "sample_01")
+            proc = subprocess.run(
+                merge_cmd(outdir, [("cohort_a", "sample_01")],
+                          active_samples=["sample_01", "sample_02"]),
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("do not match active samples", proc.stderr)
+            self.assertTrue(stale_group.exists())
+
+            # A removed sample still listed in the manifest fails closed.
+            proc = subprocess.run(
+                merge_cmd(outdir, [("cohort_a", "sample_01"), ("cohort_b", "sample_02")],
+                          active_samples=["sample_01", "sample_02"]),
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("missing per-sample long table", proc.stderr)
+
+            # The engine-expanded --input list must equal the manifest exactly.
+            bad = merge_cmd(outdir, [("cohort_a", "sample_01")],
+                            active_samples=["sample_01"])
+            bad[bad.index("--input") + 1] = str(stale_group)
+            proc = subprocess.run(bad, capture_output=True, text=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("do not match the manifest", proc.stderr)
 
 
 if __name__ == "__main__":
