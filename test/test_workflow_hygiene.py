@@ -16,6 +16,10 @@ Pins the invariants that are easy to regress without a full run:
     (ERVmap via its own STAR alignment, the other three via the shared BAM);
   * every rule resolves to a conda environment spec and no rule shell still
     calls a container runtime (full conda conversion);
+  * `config.aggregate_samples` matches `[[sample_groups]]`, and
+    `merge_aggregate` passes the manifest plus active samples instead of
+    globbing per-sample tables;
+  * both locus-builder rules consume the FASTA index for contig ordering;
   * metadata/README agree on the live-verified state and chosen fixture read
     length.
 
@@ -77,6 +81,36 @@ def config_int(key):
     if not match:
         raise AssertionError(f"{key} not found in main.oxoflow")
     return int(match.group(1))
+
+
+def parse_sample_groups():
+    """Return [[sample_groups]] as [(group, [samples])] in declaration order."""
+    groups = []
+    current = None
+    for line in MAIN.read_text().splitlines():
+        s = line.strip()
+        if s == "[[sample_groups]]":
+            if current is not None:
+                groups.append(tuple(current))
+            current = [None, None]
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            if current is not None:
+                groups.append(tuple(current))
+                current = None
+            continue
+        if current is None:
+            continue
+        m = re.match(r'^name\s*=\s*"([^"]+)"', s)
+        if m:
+            current[0] = m.group(1)
+            continue
+        m = re.match(r'^samples\s*=\s*\[(.*)\]', s)
+        if m:
+            current[1] = re.findall(r'"([^"]+)"', m.group(1))
+    if current is not None:
+        groups.append(tuple(current))
+    return groups
 
 
 class WorkflowHygieneTest(unittest.TestCase):
@@ -152,6 +186,36 @@ class WorkflowHygieneTest(unittest.TestCase):
         self.assertIn("hg38.gtf", text)
         self.assertNotIn("{config.out_dir}/reference", text,
                          "SQuIRE must not stage into the shared reference dir")
+
+    def test_aggregate_manifest_matches_sample_groups(self):
+        match = re.search(r'^aggregate_samples\s*=\s*"([^"]+)"', MAIN.read_text(),
+                          re.MULTILINE)
+        self.assertIsNotNone(match, "config.aggregate_samples missing")
+        manifest = [entry.strip() for entry in match.group(1).split(",")]
+        expected = [f"{group}/{sample}"
+                    for group, samples in parse_sample_groups()
+                    for sample in samples]
+        self.assertEqual(manifest, expected,
+                         "config.aggregate_samples drifted from [[sample_groups]]")
+        rules = all_rules()
+        block = rules["merge_aggregate"][1]
+        self.assertEqual(rule_list(block, "input"), [],
+                         "merge_aggregate must not glob/declare per-sample inputs")
+        shell = rule_shell(block)
+        for needle in ('--manifest "{config.aggregate_samples}"',
+                       '--active-samples "{config.samples_list}"'):
+            self.assertIn(needle, shell)
+        self.assertNotIn("per_sample/*", shell)
+
+    def test_annotation_locus_rules_sort_by_fasta_contig_index(self):
+        rules = all_rules()
+        fai = "{config.out_dir}/reference/genome.fa.fai"
+        for name in ("build_locus_gtf", "build_full_locus_map"):
+            block = rules[name][1]
+            self.assertIn(fai, rule_list(block, "input"),
+                          f"{name} must depend on the genome FASTA index")
+            self.assertIn("{input[1]}", rule_shell(block),
+                          f"{name} must pass the FASTA index to the builder")
 
     def test_read_length_matches_fixture_reads(self):
         read_length = config_int("squire_read_length")

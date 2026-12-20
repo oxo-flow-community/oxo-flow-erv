@@ -51,6 +51,11 @@ name = "merge_aggregate"
 description = "Merge per-sample long tables, compute QC and subfamily evidence"
 depends_on = ["aggregate_sample"]
 input = []
+# Exact current manifest (kept in sync with [[sample_groups]]), filtered at
+# run time against the engine's active config.samples_list: samples/cohorts
+# removed from the active set (or excluded by --samples) are not merged, and
+# their stale per_sample files are deleted before the merged products are
+# written.  depends_on orders this rule behind every aggregate_sample run.
 output = [
     "{config.out_dir}/aggregate/erv_expression_long.tsv.gz",
     "{config.out_dir}/aggregate/qc_per_sample.tsv",
@@ -62,7 +67,9 @@ set -euo pipefail
 mkdir -p {config.out_dir}/aggregate {config.out_dir}/logs/aggregate
 rm -f {output[0]} {output[1]} {output[2]}
 python3 scripts/merge_expression.py {config.out_dir}/aggregate/per_sample \
-    {config.out_dir} {config.min_count} telescope,tetranscripts,squire,ervmap 2> {log}
+    {config.out_dir} {config.min_count} telescope,tetranscripts,squire,ervmap \
+    --manifest "{config.aggregate_samples}" \
+    --active-samples "{config.samples_list}" 2> {log}
 test -s {output[0]} && test -s {output[1]} && test -s {output[2]}
 """
 

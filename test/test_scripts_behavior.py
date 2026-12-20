@@ -101,6 +101,48 @@ class RegionAndCleanTest(unittest.TestCase):
             self.assertEqual(wide.returncode, 0, wide.stderr)
             self.assertEqual(len(read_tsv(out / "wide.tsv")), 24)
 
+    def test_build_locus_uses_fasta_contig_order_not_lexicographic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            rows = []
+            for chrom, start, rep in (("chr10", 500, "LTR12C"),
+                                      ("chr1", 900, "MER41A"),
+                                      ("chr2", 100, "MLT1A0")):
+                rows.append("\t".join(map(str, [
+                    0, 2000, 10, 0, 0, chrom, start, start + 100, 0, "+",
+                    rep, "LTR", "ERV1", 0, 100, 0, 1])))
+            rmsk = out / "rmsk.txt"
+            rmsk.write_text("\n".join(rows) + "\n")
+            fai = out / "genome.fa.fai"
+            fai.write_text("chr2\t1000\t0\t1000\t1001\n"
+                           "chr10\t1000\t0\t1000\t1001\n"
+                           "chr1\t1000\t0\t1000\t1001\n")
+            proc = run_script(
+                "build_locus_from_rmsk.py", rmsk, "-", out / "locus.gtf",
+                out / "map.tsv", out / "exon.gtf", "^chr", fai)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            map_rows = read_tsv(out / "map.tsv")
+            self.assertEqual([r["chr"] for r in map_rows],
+                             ["chr2", "chr10", "chr1"])
+            self.assertEqual([line.split("\t")[0] for line in
+                              (out / "locus.gtf").read_text().splitlines()],
+                             ["chr2", "chr10", "chr1"])
+            self.assertEqual([line.split("\t")[0] for line in
+                              (out / "exon.gtf").read_text().splitlines()],
+                             ["chr2", "chr10", "chr1"])
+
+            # A contig absent from the FASTA index fails closed.
+            bad_rmsk = out / "bad_rmsk.txt"
+            bad_rmsk.write_text("\n".join(rows + ["\t".join(map(str, [
+                0, 2000, 10, 0, 0, "chr9", 10, 20, 0, "+", "LTR12C",
+                "LTR", "ERV1", 0, 10, 0, 2]))]) + "\n")
+            proc = run_script(
+                "build_locus_from_rmsk.py", bad_rmsk, "-", "-",
+                out / "bad-map.tsv", "-", "^chr", fai)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("absent from FASTA index", proc.stderr)
+            self.assertIn("chr9", proc.stderr)
+
     def test_make_squire_clean_build_supported_and_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -352,6 +394,20 @@ class AggregateAndMergeTest(unittest.TestCase):
             for row in rows:
                 fh.write("\t".join(map(str, row)) + "\n")
 
+    def _run_merge(self, out, entries, expected_tools="", active_samples=None,
+                   inputs=None):
+        per = Path(out) / "aggregate" / "per_sample"
+        args = [str(per), str(out), "2"]
+        if expected_tools:
+            args.append(expected_tools)
+        args += ["--manifest", ",".join(f"{g}/{s}" for g, s in entries)]
+        if active_samples is not None:
+            args += ["--active-samples", ",".join(active_samples)]
+        selected = inputs if inputs is not None else [
+            str(per / g / f"{s}.long.tsv.gz") for g, s in entries]
+        args += ["--input"] + selected
+        return run_script("merge_expression.py", *args)
+
     def _merge_tree(self, root, with_second_missing_squire=False):
         out = Path(root) / "results"
         per = out / "aggregate" / "per_sample" / "cohort_a"
@@ -396,9 +452,10 @@ class AggregateAndMergeTest(unittest.TestCase):
     def test_merge_expected_tools_qc_flags_and_min_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = self._merge_tree(tmp)
-            proc = run_script(
-                "merge_expression.py", out / "aggregate" / "per_sample",
-                out, "2", "telescope,tetranscripts,squire,ervmap")
+            proc = self._run_merge(
+                out, [("cohort_a", "sample_01")],
+                expected_tools="telescope,tetranscripts,squire,ervmap",
+                active_samples=["sample_01"])
             self.assertEqual(proc.returncode, 0, proc.stderr)
             qc = {r["tool"]: r for r in read_tsv(out / "aggregate" / "qc_per_sample.tsv")}
             self.assertEqual(qc["telescope"]["flag"], "OK")
@@ -430,9 +487,10 @@ class AggregateAndMergeTest(unittest.TestCase):
 
             # per-sample missing expected tool output (sample_02 lacks squire)
             out2 = self._merge_tree(Path(tmp) / "second", with_second_missing_squire=True)
-            proc = run_script(
-                "merge_expression.py", out2 / "aggregate" / "per_sample",
-                out2, "2", "telescope,tetranscripts,squire,ervmap")
+            proc = self._run_merge(
+                out2, [("cohort_a", "sample_01"), ("cohort_a", "sample_02")],
+                expected_tools="telescope,tetranscripts,squire,ervmap",
+                active_samples=["sample_01", "sample_02"])
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("per-sample tool output(s) are missing", proc.stderr)
             self.assertIn("squire", proc.stderr)
@@ -446,23 +504,24 @@ class AggregateAndMergeTest(unittest.TestCase):
             (out3 / "telescope" / "cohort_a" / "sample_01").mkdir(parents=True)
             (out3 / "telescope" / "cohort_a" / "sample_01" /
              "sample_01.report.tsv").write_text("stub\n")
-            proc = run_script("merge_expression.py", out3 / "aggregate" / "per_sample",
-                              out3, "2", "telescope,squire")
+            proc = self._run_merge(out3, [("cohort_a", "sample_01")],
+                                   expected_tools="telescope,squire",
+                                   active_samples=["sample_01"])
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("tool(s) absent from every sample", proc.stderr)
             # unknown expected-tool name hits the unknown-tool guard, not a KeyError
-            proc = run_script("merge_expression.py", out3 / "aggregate" / "per_sample",
-                              out3, "2", "telescope,nosuchtool")
+            proc = self._run_merge(out3, [("cohort_a", "sample_01")],
+                                   expected_tools="telescope,nosuchtool",
+                                   active_samples=["sample_01"])
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("nosuchtool", proc.stderr)
 
-            # no per-sample tables
+            # empty manifest fails closed
             empty = Path(tmp) / "empty"
             (empty / "aggregate" / "per_sample").mkdir(parents=True)
-            proc = run_script("merge_expression.py", empty / "aggregate" / "per_sample",
-                              empty, "2")
+            proc = self._run_merge(empty, [], active_samples=[])
             self.assertNotEqual(proc.returncode, 0)
-            self.assertIn("no per-sample tables", proc.stderr)
+            self.assertIn("manifest is empty", proc.stderr)
 
 
 class InstallSquireScriptTest(unittest.TestCase):
@@ -507,8 +566,8 @@ class InstallSquireScriptTest(unittest.TestCase):
             "prefix = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n"
             'sp = os.path.join(prefix, "lib", "python%d.%d" % sys.version_info[:2], "site-packages")\n'
             "os.makedirs(sp, exist_ok=True)\n"
-            'open(os.path.join(sp, "pyfaidx.py"), "w").write("__version__ = \'0.5.9.5\'\\n")\n'
-            'open(os.path.join(sp, "six.py"), "w").write("__version__ = \'1.16.0\'\\n")\n'
+            'for mod in ["pyfaidx", "six", "urllib3", "certifi", "cffi", "cryptography", "OpenSSL", "enum", "idna", "ipaddress", "socks"]:\n'
+            '    open(os.path.join(sp, mod + ".py"), "w").write("")\n'
             'print("stub-pip", sys.argv[1:])\n')
         pip.chmod(0o755)
         return prefix, sp
@@ -542,6 +601,9 @@ class InstallSquireScriptTest(unittest.TestCase):
             self.assertIn("stub-pip", proc.stdout)
             self.assertIn("pyfaidx==0.5.9.5", proc.stdout)
             self.assertIn("six==1.16.0", proc.stdout)
+            self.assertIn("urllib3==1.25.8", proc.stdout)
+            self.assertIn("cryptography==2.8", proc.stdout)
+            self.assertIn("PySocks==1.7.1", proc.stdout)
             self.assertIn("installed: SQuIRE 0.9.9.92", proc.stdout)
             self.assertTrue((sp / "squire" / "Count.py").is_file())
             self.assertTrue((prefix / "bin" / "squire").is_file())

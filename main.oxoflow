@@ -124,6 +124,13 @@ squire_patch = "on"
 # erv_subfamily_evidence.tsv (never the per-sample counts); set 1 to reproduce
 # the upstream raw-count comparison, which applied no threshold.
 min_count = 2
+# Explicit current cohort/sample manifest for merge_aggregate, as
+# GROUP/SAMPLE entries. Keep it in sync with [[sample_groups]] (the fixture
+# default below); merge_aggregate filters this manifest by the active
+# config.samples_list, merges only those long tables, and removes stale
+# per_sample/*/*.long.tsv.gz files outside it, so removing a sample or cohort
+# cannot leak old rows/QC/evidence into the merged products.
+aggregate_samples = "cohort_a/sample_01,cohort_b/sample_02"
 
 # === Auto-built references ===
 # NB: this engine (0.13.1) does not expand placeholders inside `build`, so the

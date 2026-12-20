@@ -54,8 +54,22 @@ printf '#!/bin/sh\nexec %s/bin/python -c "import sys; from squire.cli import mai
 chmod +x "$PREFIX/bin/squire"
 
 echo "==> python 2 runtime helpers"
-if ! "$PREFIX/bin/python" -c "import pyfaidx, six" >/dev/null 2>&1; then
-    "$PREFIX/bin/pip" install "pyfaidx==0.5.9.5" "six==1.16.0"
+SQUIRE_PINS=(
+    "pyfaidx==0.5.9.5"
+    "six==1.16.0"
+    "urllib3==1.25.8"
+    "certifi==2019.9.11"
+    "cryptography==2.8"
+    "cffi==1.14.0"
+    "pycparser==2.19"
+    "enum34==1.1.10"
+    "idna==2.9"
+    "ipaddress==1.0.18"
+    "pyOpenSSL==19.1.0"
+    "PySocks==1.7.1"
+)
+if ! "$PREFIX/bin/python" -c "import pyfaidx, six, urllib3, certifi, cffi, cryptography, OpenSSL, enum, idna, ipaddress, socks" >/dev/null 2>&1; then
+    "$PREFIX/bin/pip" install "${SQUIRE_PINS[@]}"
 fi
 
 echo -n "installed: "

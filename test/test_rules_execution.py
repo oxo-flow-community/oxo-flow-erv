@@ -543,16 +543,37 @@ class RulesExecutionTest(unittest.TestCase):
             self.assertEqual({r["tool"] for r in long_rows},
                              {"telescope", "tetranscripts", "squire", "ervmap"})
 
-            _, mins, mouts, mlog = H.render_rule("merge_aggregate", cfg)
+            # Removed cohort/sample entries left in per_sample must not enter
+            # the merged products and are cleaned up by merge_expression.py.
+            per = Path(cfg["out_dir"]) / "aggregate" / "per_sample"
+            stale_files = [
+                per / "cohort_b" / "sample_02.long.tsv.gz",
+                per / "cohort_removed" / "sample_01.long.tsv.gz",
+            ]
+            for stale in stale_files:
+                w.write(stale, "STALE\n")
+            cfg_merge = dict(cfg, aggregate_samples="cohort_a/sample_01",
+                             samples_list="sample_01")
+            _, mins, mouts, mlog = H.render_rule("merge_aggregate", cfg_merge)
+            self.assertEqual(mins, [])
             for path in mouts:
                 w.write(Path(path), "STALE\n")
-            proc, _, _, _ = w.run_rule("merge_aggregate", cfg)
+            shell, _, _, _ = H.render_rule("merge_aggregate", cfg_merge)
+            self.assertIn('--manifest "cohort_a/sample_01"', shell)
+            self.assertIn('--active-samples "sample_01"', shell)
+            proc, _, _, _ = w.run_rule("merge_aggregate", cfg_merge)
             self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
             for path in mouts:
                 self.assertGreater(Path(path).stat().st_size, 0, path)
+            for stale in stale_files:
+                self.assertFalse(stale.exists(), stale)
+            self.assertFalse((per / "cohort_b").exists())
+            self.assertFalse((per / "cohort_removed").exists())
             with open(mouts[1]) as fh:
                 qc = list(csv.DictReader(fh, delimiter="\t"))
             self.assertEqual(len(qc), 4)
+            self.assertEqual({(r["cohort"], r["sample"]) for r in qc},
+                             {("cohort_a", "sample_01")})
             self.assertTrue(all(r["flag"] == "LOW_COUNTS" for r in qc))
             evidence = list(csv.DictReader(
                 gzip.open(mouts[2], "rt"), delimiter="\t"))
