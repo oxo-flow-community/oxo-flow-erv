@@ -165,11 +165,30 @@ Primary outputs:
 {out_dir}/aggregate/erv_subfamily_evidence.tsv.gz          cohort,subfamily,...
 ```
 
-The long table keeps upstream's output semantics: `region_type` is empty for
-ERVmap locus rows (a provirus id carries no LTR/internal suffix), and
-zero-count rows from Telescope, SQuIRE and ERVmap are kept. TEcount's zero rows
-are omitted, as in upstream's `aggregate_expression.py`; `min_count` filters
-only the evidence table, never the long table.
+The long table keeps upstream's output semantics with one clarified label.
+Upstream (`docs/output_format.md`) leaves `region_type` empty for ERVmap locus
+rows (ERVmap keeps its own 3,220 provirus ids and joins the RepeatMasker-based
+tools at subfamily level); this port writes the explicit third value:
+`region_type` is `provirus` for ERVmap locus rows. An ERVmap row is a
+3,220-provirus interval, not a RepeatMasker fragment: a provirus spans both
+LTR and internal sequence, so it is neither an LTR fragment nor an
+internal-region fragment and carries no LTR/internal suffix. This is
+intentional: `ltr` and `internal` classify RepeatMasker fragments for the
+other three tools, and assigning a whole provirus to either class would
+conflate annotation levels. Downstream filters that select only `ltr` and/or
+`internal` (fragment-level filters for the three RepeatMasker-based tools)
+therefore still exclude ERVmap locus rows, just as they excluded the upstream
+empty value; the explicit label makes proviruses distinguishable and
+selectable, and a downstream filter must include `provirus` explicitly (for
+example `region_type == "provirus"`) to retain them. Subfamily-level ERVmap
+rows are classified `ltr`/`internal` from their subfamily like the other
+three tools, which is where cross-tool comparison joins. `milli_div` is also
+empty for those rows: a provirus spans several RepeatMasker fragments
+and has no single divergence value, while RepeatMasker-derived locus rows
+carry their fragment's div. Zero-count rows from Telescope, SQuIRE and ERVmap
+are kept. TEcount's zero rows are omitted, as in upstream's
+`aggregate_expression.py`; `min_count` filters only the evidence table, never
+the long table.
 
 ## Fidelity
 
@@ -191,8 +210,8 @@ families (see Tools table).
 |---|---|---|---|
 | `fastp` | `alignment::fastp_pe` / `fastp_se` | fastp 0.23.4 | same flags; the port splits paired/single-end and gates on `layout` (upstream branches on `fq2`) |
 | `star_align` | `alignment::star_align_pe` / `star_align_se` | STAR 2.7.7a | same flags; upstream pins `--limitBAMsortRAM` (~39 GB), the port passes it only when `star_limit_bam_sort_ram > 0` |
-| `samtools_sort` | `alignment::samtools_sort` | samtools 1.15.1 | same `sort -m 2G` + index in one rule |
-| `gene_counts` | `alignment::featurecounts_pe` / `featurecounts_se` | subread 2.0.1 | same flags incl. `-O` (upstream `44a6673`; a read counts for every gene it overlaps); `-p` only for paired-end, `-s 0` explicit |
+| `samtools_sort` | `alignment::samtools_sort` | samtools 1.15.1 | `sort -@ {threads} -m 512M` + index in one rule; upstream's `-@ 8 -m 2G` requests 16 GB against an 8 GB allocation (see Deviations) |
+| `gene_counts` | `alignment::featurecounts_pe` / `featurecounts_se` | subread 2.0.1 | same flags incl. `-O` (upstream `44a6673`; a read counts for every gene it overlaps; without `-O` shared reads are `Unassigned_Ambiguity`); `-p` only for paired-end, `-s 0` explicit |
 | `build_locus_gtf` | `annotation::build_locus_gtf` | python 3.10.8 | six-family filter instead of the 550-name dictionary (see Deviations); one rmsk fragment = one locus; GTF/exon/map rows sorted by the FASTA index contig order (`reference/genome.fa.fai`), not lexicographic chromosome names; a contig absent from the FASTA index fails closed |
 | `build_full_locus_map` | `annotation::build_full_locus_map` | python 3.10.8 | identical; uses the same FASTA-index contig ordering via `reference/genome.fa.fai` |
 | `squire_clean_folder` | `annotation::squire_clean_folder` | python 3.10.8 | identical clean_folder written from the unfiltered repeat map, not SQuIRE's native `Build` output; build label fixed to `hg38` |
@@ -221,24 +240,27 @@ available.
 |---|---|---|
 | trim | fastp 0.23.4 | `--length_required 36 --qualified_quality_phred 20 --unqualified_percent_limit 40 --n_base_limit 5`; PE adds `--detect_adapter_for_pe` |
 | align | STAR 2.7.7a | `--outSAMunmapped Within --outFilterMismatchNmax 15 --outSAMattributes All --outFilterIntronMotifs RemoveNoncanonical --outSAMstrandField intronMotif --twopassMode Basic --quantMode GeneCounts --outSAMtype BAM Unsorted`; `--limitBAMsortRAM` only when `star_limit_bam_sort_ram > 0` |
-| sort/index | samtools 1.15.1 | `sort -m 2G` then `index` |
-| gene counts | subread 2.0.1 (featureCounts) | `-p` (PE only) `-O -s 0 -t exon -g gene_id` (unstranded, to match the TCASIA matrices; `-O` counts a read for every gene it overlaps) |
+| sort/index | samtools 1.15.1 | `sort -@ {threads} -m 512M` then `index` (upstream `-m 2G`; 8 x 2 GB exceeded the rule's 8 GB allocation) |
+| gene counts | subread 2.0.1 (featureCounts) | `-p` (PE only) `-O -s 0 -t exon -g gene_id` (unstranded, to match the TCASIA matrices; `-O` counts a read for every gene it overlaps, without it reads overlapping multiple genes are `Unassigned_Ambiguity`) |
 | ERV definition | python 3.10.8 | `repFamily ∈ {ERV1, ERVK, ERVL, ERVL-MaLR, ERV1?, ERVL?}` — the two `?` families add the five uncertain-family dictionary names (LTR103_Mam, LTR103b_Mam, LTR55, LTR87, LTR89) and reproduce the upstream canonical primary-assembly set (693,078 loci / 550 subfamilies on chr1-22,X,Y; ltr 594,425 + internal 98,653); override `erv_families` to change |
 | ERVmap | STAR 2.7.7a + bedtools 2.31.1 | see below (fastp-trimmed reads) |
 | assign | telescope 1.0.3 (+ samtools 1.18) | `--max_iter 200 --theta_prior 200000 --ncpu 1` on a name-collated BAM |
 | TEcount | TEtranscripts 2.2.3 | `--sortByPos --format BAM --mode multi --GTF <gene_gtf> --TE <te_exon_gtf>` |
 | SQuIRE | SQuIRE 0.9.9.92 | `Count --read_length {config.squire_read_length}` (100 in the shipped fixture config; upstream source default 36) on the pipeline BAM over `annotation/squire_clean`, built by `annotation::squire_clean_folder` from the full repeat map rather than native `Build` (Map is not in the DAG); the rule stages `config.gene_gtf` as `<out_dir>/squire/{group}/{sample}/fetch/hg38.gtf` for Count's Stringtie gene quantification and passes `--build hg38`; `squire_patch = "on"` fixes a stock awk bug that crashes all-unique samples |
-| aggregate | python 3.10.8 | per-sample long tables merged per cohort; output column `cohort`, matching upstream |
+| aggregate | python 3.10.8 | per-sample long tables merged per cohort; output column `cohort`, matching upstream; ERVmap locus rows labelled `provirus` |
 
 Region labels follow RepeatMasker/RepBase naming: a fragment is `internal` when
 its `repName` ends in RepeatMasker's `-int` suffix (`MER41-int`,
 `ERV24_Prim-int`, `ERV3-16A3_I-int`, `RLTR45-int`, `IAP-d-int`) or in the
 RepBase/Dfam `-I`/`_I` suffix, optionally with an organism code
 (`ERVB4_2-I_MM`, `IAPEY4_I`, `PREM2_ZM_I`); every other ERV fragment is `ltr`
-(the 5'/3' LTR or a solo LTR). `scripts/region_type.py` implements this one
-classifier for `build_locus_from_rmsk.py`, `aggregate_expression.py` and
-`merge_expression.py`; `test/fixtures/reference/rmsk_regions.txt` is the broad
-naming fixture.
+(the 5'/3' LTR or a solo LTR). `scripts/region_type.py` implements this
+RepeatMasker-fragment classifier for `build_locus_from_rmsk.py`,
+`aggregate_expression.py` and `merge_expression.py`; it only produces `ltr` and
+`internal`, while ERVmap locus rows receive the explicit third value
+`provirus` from `aggregate_expression.py` (see the long-table semantics
+above). `test/fixtures/reference/rmsk_regions.txt` is the broad naming
+fixture.
 
 ## ERVmap: how it's run and pitfalls handled
 
@@ -288,6 +310,28 @@ Intentional porting decisions:
   so all four tools quantify one trimmed read set; the strict-unique STAR
   parameters are unchanged. A boundary-stub provenance test asserts the
   trimmed paths, not raw FASTQ.
+- **`samtools sort` memory product fits the rule allocation**: upstream runs
+  `samtools sort -@ 8 -m 2G` (8 x 2 GB = 16 GB) while allocating 8 GB to the
+  rule, which the engine preflight flags as
+  `SCI-SORT-THREADS-MEM-PRODUCT` (kernel OOM risk in an 8 GB Slurm cgroup).
+  The port keeps 8 threads and the 8 GB allocation but sorts with `-m 512M`
+  (8 x 512 MB = 4 GB, leaving room for merge buffers and overhead). This is a
+  memory-safety deviation from upstream; output is identical.
+  `test_workflow_hygiene.py` asserts `(-m MB) x threads <= memory` and
+  `test/run.sh` fails if the engine reports the warning.
+- **featureCounts `-O` antisense double-counting is accepted and documented**:
+  the engine emits `SCI-FEATURECOUNTS-MULTI-OVERLAP` because `-O` assigns a
+  read to every overlapping gene, including opposite-strand overlaps. `-O` is
+  upstream's flag (`44a6673`) and is required to keep TCASIA-comparable gene
+  matrices: without `-O`, featureCounts reports reads overlapping more than one
+  gene as `Unassigned_Ambiguity` and counts them for neither gene. EEF1G is
+  fully overlapped by the same-strand lncRNA AP002990.1, so without `-O` their
+  shared reads were dropped as `Unassigned_Ambiguity` and EEF1G lost almost all
+  of its reads; with `-O`, a read overlapping both genes is counted for both.
+  The trade-off is a possible extra count for antisense-overlapping gene pairs
+  when a read overlaps both. Gene counts are per-sample and terminal (no merge
+  or ERV aggregation consumes them), so ERV products are unaffected. The
+  warning is expected, not silenced.
 - **SQuIRE's build label is fixed to hg38**: the workflow's references and the
   official ERVmap BED are GRCh38, so there is no `squire_build` knob. The
   clean_folder files are `hg38_all.bed` / `hg38_all_copies.txt`, the fetch GTF
@@ -442,7 +486,12 @@ missing-index notices), and paired- and single-end dry-runs both pass.
   EXIT traps on every rule, ERVmap/alignment trimmed-read provenance, conda
   environment resolution, no container runtime in rule shells,
   `config.aggregate_samples` vs `[[sample_groups]]` sync, FASTA-index inputs
-  on both locus-builder rules, and metadata/README consistency.
+  on both locus-builder rules, the `samtools sort` memory product against its
+  rule allocation, comment-stripped `featureCounts -O` command-line tokens for
+  both layouts, README documentation of the accepted `-O` ambiguity-drop
+  mechanism and ERVmap `provirus`/empty-`milli_div`/filter-exclusion semantics,
+  live-verification caveats for the 2026-12-21 audit surface changes, and
+  metadata/README consistency.
 - `test/test_env_pins.py` — static exact-pin audit of every `envs/*.yaml`
   (including SQuIRE's full Python 2.7 conda closure: stringtie 1.3.3b, six
   1.16.0, python 2.7.15, urllib3 1.25.8, certifi 2019.9.11, cryptography 2.8,
@@ -470,14 +519,21 @@ missing-index notices), and paired- and single-end dry-runs both pass.
   `ervmap_count` empty/truncated guards; contig-mismatch guard; annotation,
   normalisation and manifest-driven aggregation rule shells with numeric
   assertions and stale-removal checks.
-- `test/test_mutations.py` — thirteen revert-sensitivity mutations (unpinned
-  StringTie, removed conda and pip cryptography closure pins, mutable SQuIRE commit,
-  `-int`-only classifier, raw ERVmap input, removed Telescope trap, hg19
-  accepted by the clean-folder script, ERVmap counted in `n_tools_support`,
-  un-filtered non-ERV SQuIRE rows, manifest/cleanup replaced by a broad
-  `per_sample/*/*.long.tsv.gz` glob, lexicographic locus ordering ignoring the
-  FASTA index, and `aggregate_samples` drifting from `[[sample_groups]]`) that
-  must each make the focused test fail.
+- `test/test_mutations.py` — twenty revert-sensitivity mutations, each
+  reverting one fix and requiring the focused test to fail: unpinned StringTie;
+  unpinned conda cryptography; unpinned pip cryptography requirement; mutable
+  SQuIRE commit; `-int`-only classifier; raw ERVmap input; removed Telescope
+  EXIT trap; hg19 accepted by the clean-folder script; ERVmap counted in
+  `n_tools_support`; un-filtered non-ERV SQuIRE rows; manifest/cleanup replaced
+  by a broad `per_sample/*/*.long.tsv.gz` glob; lexicographic locus ordering
+  ignoring the FASTA index; `aggregate_samples` drifting from
+  `[[sample_groups]]`; `samtools sort -m 2G` exceeding the 8 GB rule
+  allocation; blank ERVmap locus `region_type`; featureCounts `-O` removed
+  from the executable command while comments retain it; README ERVmap
+  `region_type` reverted to the baseline empty-value wording; README false
+  claim that proviruses are retained by `ltr`/`internal` filters; README
+  empty-`milli_div` statement removed; README featureCounts `-O` mechanism
+  reverted to the old claim that the overlapping lncRNA takes EEF1G's reads.
 
 The default family string was re-verified against the 5,683,690-row UCSC hg38
 rmsk dump:
@@ -538,7 +594,11 @@ live bench run on the fixture BAMs (not on an hg38 BAM slice). The 2026-12-20
 G2 audit fixes — the full SQuIRE Python 2.7 pip closure, the manifest-driven
 aggregate stale-output cleanup, and FASTA-index contig ordering for the locus
 GTF/exon/map — are covered by the local/CI tests above and likewise require a
-fresh bench run to bind new live evidence.
+fresh bench run to bind new live evidence. The 2026-12-21 audit fixes add two
+further surface changes — `samtools sort -m 512M` (within the 8 GB allocation
+instead of upstream's `-m 2G`) and the explicit `region_type = "provirus"`
+label for ERVmap locus rows (previously empty) — and likewise require a fresh
+bench run to bind new live evidence.
 
 ## Source
 

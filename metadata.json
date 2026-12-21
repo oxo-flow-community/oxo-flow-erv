@@ -12,7 +12,7 @@
     "license": "MIT"
   },
   "created": "2026-11-05",
-  "updated": "2026-12-20",
+  "updated": "2026-12-21",
   "domain": "transcriptomics",
   "tags": ["erv", "transposable-elements", "rna-seq", "ervmap", "telescope", "squire", "tetranscripts", "star", "featurecounts", "snakemake"],
   "scope": [

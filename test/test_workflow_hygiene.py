@@ -28,6 +28,7 @@ Usage: python3 test/test_workflow_hygiene.py
 import gzip
 import json
 import re
+import shlex
 import unittest
 from pathlib import Path
 
@@ -74,6 +75,56 @@ def rule_list(block, key):
     if not match:
         return []
     return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def strip_shell_comments(shell):
+    """Drop shell comments outside quotes, preserving executable text."""
+    lines = []
+    quote = None
+    escaped = False
+    for line in shell.splitlines():
+        out = []
+        for i, ch in enumerate(line):
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif quote == "'":
+                out.append(ch)
+                if ch == "'":
+                    quote = None
+            elif ch == "\\" and quote != "'":
+                out.append(ch)
+                escaped = True
+            elif quote:
+                out.append(ch)
+                if ch == quote:
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+                out.append(ch)
+            elif ch == "#" and (i == 0 or line[i - 1].isspace()):
+                break
+            else:
+                out.append(ch)
+        lines.append("".join(out))
+    return "\n".join(lines)
+
+
+def shell_commands(shell):
+    """Return tokenized executable commands, ignoring shell comments."""
+    text = strip_shell_comments(shell).replace("\\\n", " ")
+    commands = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            tokens = shlex.split(line)
+        except ValueError:
+            continue
+        if tokens:
+            commands.append(tokens)
+    return commands
 
 
 def config_int(key):
@@ -257,6 +308,108 @@ class WorkflowHygieneTest(unittest.TestCase):
             self.assertIn("TMP", body, f"{name}: cleanup does not remove scratch")
             self.assertNotRegex(body, r"\{output\[\d+\]\}",
                                 f"{name}: cleanup must not delete declared outputs")
+
+    def test_rule_memory_products_fit_allocations(self):
+        """samtools sort must not request more RAM than the rule allocates.
+
+        Regression guard for SCI-SORT-THREADS-MEM-PRODUCT: upstream ran
+        -@ 8 -m 2G (16 GB) inside an 8 GB rule, which OOMs under a cgroup.
+        """
+        block = all_rules()["samtools_sort"][1]
+        shell = rule_shell(block)
+        # Inspect the executable command, not the explanatory comment above it.
+        cmd = next(line for line in shell.splitlines()
+                   if line.strip().startswith("samtools sort "))
+        m = re.search(r"\bsamtools sort\b.*?-m\s+(\d+)([MG])", cmd)
+        self.assertIsNotNone(m, "samtools sort must declare -m")
+        per_thread_mb = int(m.group(1)) * (1024 if m.group(2) == "G" else 1)
+        self.assertRegex(cmd, r"-@\s+\{threads\}",
+                         "samtools sort must use the rule's {threads}")
+        resources = re.search(r"\[rules\.resources\](.*?)(?=\n\[|\Z)",
+                              block, re.DOTALL)
+        self.assertIsNotNone(resources)
+        threads = int(re.search(r"threads\s*=\s*(\d+)",
+                                resources.group(1)).group(1))
+        mem = re.search(r'memory\s*=\s*"(\d+)([GM])"', resources.group(1))
+        allocated_mb = int(mem.group(1)) * (1024 if mem.group(2) == "G" else 1)
+        self.assertLessEqual(
+            per_thread_mb * threads, allocated_mb,
+            f"samtools sort -m {per_thread_mb}MB x {threads} threads exceeds "
+            f"the rules.resources memory allocation ({allocated_mb}MB)")
+        # README must describe the actual sort memory setting.
+        readme = README.read_text()
+        self.assertIn(f"-m {m.group(1)}{m.group(2)}", readme)
+        self.assertIn("SCI-SORT-THREADS-MEM-PRODUCT", readme)
+
+    def test_accepted_featurecounts_overlap_warning_is_documented(self):
+        rules = all_rules()
+        argvs = {}
+        for name in ("featurecounts_pe", "featurecounts_se"):
+            shell = rule_shell(rules[name][1])
+            cmds = [tokens for tokens in shell_commands(shell)
+                    if tokens and tokens[0] == "featureCounts"]
+            self.assertEqual(
+                len(cmds), 1,
+                f"{name}: expected one featureCounts command line")
+            argv = cmds[0]
+            argvs[name] = argv
+            self.assertIn("-O", argv,
+                          f"{name}: upstream -O must be kept for TCASIA parity")
+            self.assertIn("-s", argv, f"{name}: explicit -s 0 expected")
+            self.assertEqual(argv[argv.index("-s") + 1], "0")
+        self.assertIn("-p", argvs["featurecounts_pe"])
+        self.assertNotIn("-p", argvs["featurecounts_se"])
+        readme = re.sub(r"\s+", " ", README.read_text())
+        self.assertIn("SCI-FEATURECOUNTS-MULTI-OVERLAP", readme)
+        self.assertIn("opposite-strand", readme)
+        self.assertIn("EEF1G", readme)
+        self.assertIn(
+            "without `-O`, featureCounts reports reads overlapping more than "
+            "one gene as `Unassigned_Ambiguity` and counts them for neither "
+            "gene", readme)
+        self.assertIn(
+            "EEF1G is fully overlapped by the same-strand lncRNA AP002990.1",
+            readme)
+        self.assertIn("a read overlapping both genes is counted for both",
+                      readme)
+        self.assertNotIn("consumes the reads", readme)
+        self.assertNotIn("AP002990.1 consumes", readme)
+
+    def test_ervmap_region_type_and_milli_div_documented(self):
+        readme = re.sub(r"\s+", " ", README.read_text())
+        self.assertIn("`docs/output_format.md`", readme)
+        self.assertIn(
+            "leaves `region_type` empty for ERVmap locus rows", readme)
+        self.assertIn("`region_type` is `provirus` for ERVmap locus rows",
+                      readme)
+        self.assertIn("`milli_div` is also empty for those rows", readme)
+        self.assertIn(
+            "neither an LTR fragment nor an internal-region fragment", readme)
+        self.assertIn("still exclude ERVmap locus rows", readme)
+        self.assertIn(
+            "a downstream filter must include `provirus` explicitly", readme)
+        self.assertIn('`region_type == "provirus"`', readme)
+        self.assertNotIn("keeps proviruses from being silently dropped",
+                         readme)
+        self.assertNotIn("`ltr`/`internal` filters keep them", readme)
+        region_type = re.sub(
+            r"\s+", " ", (ROOT / "scripts" / "region_type.py").read_text())
+        self.assertIn(
+            "This fragment classifier has only those two region types",
+            region_type)
+        self.assertIn("ERVmap provirus rows `provirus`", region_type)
+        self.assertNotIn("schema has only two region types", region_type)
+
+    def test_live_verification_caveat_lists_audit_surface_changes(self):
+        readme = re.sub(r"\s+", " ", README.read_text())
+        start = readme.index("The 2026-12-15 evidence run")
+        end = readme.index("## Source", start)
+        caveat = readme[start:end]
+        self.assertIn("The 2026-12-21 audit fixes", caveat)
+        self.assertIn("`samtools sort -m 512M`", caveat)
+        self.assertIn('`region_type = "provirus"`', caveat)
+        self.assertIn("require a fresh bench run to bind new live evidence",
+                      caveat)
 
     def test_ervmap_and_other_tools_receive_fastp_trimmed_reads(self):
         rules = all_rules()

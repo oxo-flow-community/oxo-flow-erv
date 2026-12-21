@@ -13,7 +13,9 @@ Output: {OUTDIR}/aggregate/per_sample/{COHORT}/{SAMPLE}.long.tsv.gz
 milli_div (RepeatMasker divergence, per mille) is a property of the locus, not
 of the tool, so it is filled at locus level only.  It is left empty at
 subfamily level: a subfamily spans a wide divergence range and a single summary
-number would be misleading.
+number would be misleading.  ERVmap locus rows are proviruses (region_type
+"provirus"), so they also carry an empty milli_div: a provirus interval is not
+one RepeatMasker fragment and has no divergence value of its own.
 
 Parsing notes (column positions verified against real tool output):
   * Telescope report : col0 = locus id, col2 = final_count; the first line is
@@ -137,7 +139,10 @@ ev = f"{outdir}/ervmap/{cohort}/{sample}/{sample}.locus.tsv"
 if os.path.exists(ev):
     for r in csv.DictReader(open(ev), delimiter="\t"):
         cnt = float(r["count"])
-        add("ervmap", "locus", r["locus_id"], "", cnt)
+        # ERVmap rows are 3,220-provirus intervals, not RepeatMasker fragments:
+        # region_type is "provirus" and milli_div stays empty (a provirus has
+        # no single RepeatMasker divergence value).
+        add("ervmap", "locus", r["locus_id"], "provirus", cnt)
         sf = erv2sf.get(r["locus_id"].replace("ERVmap_", ""), r["subfamily"])
         if sf and sf != ".":
             reg = classify_region(sf)

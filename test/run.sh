@@ -28,10 +28,20 @@ echo "==> lint (warnings are acceptable, errors are not)"
 echo "==> dry-run, paired-end (default)"
 "$OXO" dry-run main.oxoflow --samples first:1 > /tmp/oxo-erv-dryrun-pe-$$.txt 2>&1
 grep -qE "would (execute|run)" /tmp/oxo-erv-dryrun-pe-$$.txt
+# SCI-SORT-THREADS-MEM-PRODUCT means sort's -m x threads exceeds the rule
+# allocation; the workflow must never trigger it on either layout.
+if grep -q "SCI-SORT-THREADS-MEM-PRODUCT" /tmp/oxo-erv-dryrun-pe-$$.txt; then
+    echo "samtools sort memory product exceeds its rule allocation (PE dry-run)"
+    exit 1
+fi
 
 echo "==> dry-run, single-end"
 "$OXO" dry-run main.oxoflow --samples first:1 layout=se > /tmp/oxo-erv-dryrun-se-$$.txt 2>&1
 grep -qE "would (execute|run)" /tmp/oxo-erv-dryrun-se-$$.txt
+if grep -q "SCI-SORT-THREADS-MEM-PRODUCT" /tmp/oxo-erv-dryrun-se-$$.txt; then
+    echo "samtools sort memory product exceeds its rule allocation (SE dry-run)"
+    exit 1
+fi
 
 echo "==> the two layouts select different alignment rules"
 # every rule appears in the plan, but the inactive variant must be skipped.
