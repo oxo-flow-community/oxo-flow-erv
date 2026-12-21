@@ -258,6 +258,54 @@ class WorkflowHygieneTest(unittest.TestCase):
             self.assertNotRegex(body, r"\{output\[\d+\]\}",
                                 f"{name}: cleanup must not delete declared outputs")
 
+    def test_rule_memory_products_fit_allocations(self):
+        """samtools sort must not request more RAM than the rule allocates.
+
+        Regression guard for SCI-SORT-THREADS-MEM-PRODUCT: upstream ran
+        -@ 8 -m 2G (16 GB) inside an 8 GB rule, which OOMs under a cgroup.
+        """
+        block = all_rules()["samtools_sort"][1]
+        shell = rule_shell(block)
+        # Inspect the executable command, not the explanatory comment above it.
+        cmd = next(line for line in shell.splitlines()
+                   if line.strip().startswith("samtools sort "))
+        m = re.search(r"\bsamtools sort\b.*?-m\s+(\d+)([MG])", cmd)
+        self.assertIsNotNone(m, "samtools sort must declare -m")
+        per_thread_mb = int(m.group(1)) * (1024 if m.group(2) == "G" else 1)
+        self.assertRegex(cmd, r"-@\s+\{threads\}",
+                         "samtools sort must use the rule's {threads}")
+        resources = re.search(r"\[rules\.resources\](.*?)(?=\n\[|\Z)",
+                              block, re.DOTALL)
+        self.assertIsNotNone(resources)
+        threads = int(re.search(r"threads\s*=\s*(\d+)",
+                                resources.group(1)).group(1))
+        mem = re.search(r'memory\s*=\s*"(\d+)([GM])"', resources.group(1))
+        allocated_mb = int(mem.group(1)) * (1024 if mem.group(2) == "G" else 1)
+        self.assertLessEqual(
+            per_thread_mb * threads, allocated_mb,
+            f"samtools sort -m {per_thread_mb}MB x {threads} threads exceeds "
+            f"the rules.resources memory allocation ({allocated_mb}MB)")
+        # README must describe the actual sort memory setting.
+        readme = README.read_text()
+        self.assertIn(f"-m {m.group(1)}{m.group(2)}", readme)
+        self.assertIn("SCI-SORT-THREADS-MEM-PRODUCT", readme)
+
+    def test_accepted_featurecounts_overlap_warning_is_documented(self):
+        rules = all_rules()
+        for name in ("featurecounts_pe", "featurecounts_se"):
+            self.assertIn("-O", rule_shell(rules[name][1]),
+                          f"{name}: upstream -O must be kept for TCASIA parity")
+        readme = README.read_text()
+        self.assertIn("SCI-FEATURECOUNTS-MULTI-OVERLAP", readme)
+        self.assertIn("opposite-strand", readme)
+        self.assertIn("EEF1G", readme)
+
+    def test_ervmap_region_type_and_milli_div_documented(self):
+        readme = README.read_text()
+        self.assertIn("`region_type` is `provirus`", readme)
+        self.assertIn("milli_div", readme)
+        self.assertIn("provirus", readme)
+
     def test_ervmap_and_other_tools_receive_fastp_trimmed_reads(self):
         rules = all_rules()
 

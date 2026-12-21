@@ -106,7 +106,7 @@ class RulesExecutionTest(unittest.TestCase):
             self.assertGreater(Path(outs_sort[1]).stat().st_size, 0)
             sort_argv = w.log_records("samtools")[-2]["argv"]
             self.assertEqual(sort_argv[0], "sort")
-            self.assertEqual(flag_value(sort_argv, "-m"), "2G")
+            self.assertEqual(flag_value(sort_argv, "-m"), "512M")
             self.assertFalse(list((Path(cfg["out_dir"]) / "_tmp").glob(
                 "cohort_a.sample_01.sort.*")))
 
@@ -542,6 +542,11 @@ class RulesExecutionTest(unittest.TestCase):
             self.assertEqual(len(long_rows), 8)
             self.assertEqual({r["tool"] for r in long_rows},
                              {"telescope", "tetranscripts", "squire", "ervmap"})
+            ev_locus = [r for r in long_rows
+                        if r["tool"] == "ervmap" and r["level"] == "locus"]
+            self.assertEqual(len(ev_locus), 1)
+            self.assertEqual(ev_locus[0]["region_type"], "provirus")
+            self.assertEqual(ev_locus[0]["milli_div"], "")
 
             # Removed cohort/sample entries left in per_sample must not enter
             # the merged products and are cleaned up by merge_expression.py.

@@ -350,7 +350,12 @@ class AggregateAndMergeTest(unittest.TestCase):
             self.assertNotIn(("squire", "subfamily", "AluSx"), keyed)
             erv_row = keyed[("ervmap", "locus", "ERVmap_provA")]
             self.assertEqual(erv_row["count"], "5.0")
-            self.assertEqual(erv_row["region_type"], "")
+            # ERVmap provirus rows are labelled so ltr/internal filters keep them
+            self.assertEqual(erv_row["region_type"], "provirus")
+            self.assertEqual(erv_row["milli_div"], "")
+            # rmsk-derived locus rows keep their own region_type and divergence
+            tel_row = keyed[("telescope", "locus", "IAPEY4_I__chr1_1_2_+")]
+            self.assertEqual(tel_row["milli_div"], "50")
             self.assertEqual(keyed[("ervmap", "locus", "ERVmap_provZ")]["count"], "1.0")
             self.assertNotIn(("ervmap", "subfamily", "."), keyed)
             self.assertEqual(keyed[("ervmap", "subfamily", "IAPEY4_I")]["count"], "5.0")

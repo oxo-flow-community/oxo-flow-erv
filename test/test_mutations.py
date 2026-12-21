@@ -136,6 +136,22 @@ MUTATIONS = [
         "selector": "RegionAndCleanTest.test_build_locus_uses_fasta_contig_order_not_lexicographic",
     },
     {
+        "name": "samtools_sort_memory_product",
+        "path": "modules/alignment.oxoflow",
+        "old": "-@ {threads} -m 512M",
+        "new": "-@ {threads} -m 2G",
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_rule_memory_products_fit_allocations",
+    },
+    {
+        "name": "ervmap_region_type_blank",
+        "path": "scripts/aggregate_expression.py",
+        "old": 'add("ervmap", "locus", r["locus_id"], "provirus", cnt)',
+        "new": 'add("ervmap", "locus", r["locus_id"], "", cnt)',
+        "module": "test_scripts_behavior.py",
+        "selector": "AggregateAndMergeTest.test_aggregate_branches_and_numeric_counts",
+    },
+    {
         "name": "aggregate_manifest_config_drift",
         "path": "main.oxoflow",
         "old": 'aggregate_samples = "cohort_a/sample_01,cohort_b/sample_02"',

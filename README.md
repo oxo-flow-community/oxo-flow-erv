@@ -165,9 +165,14 @@ Primary outputs:
 {out_dir}/aggregate/erv_subfamily_evidence.tsv.gz          cohort,subfamily,...
 ```
 
-The long table keeps upstream's output semantics: `region_type` is empty for
-ERVmap locus rows (a provirus id carries no LTR/internal suffix), and
-zero-count rows from Telescope, SQuIRE and ERVmap are kept. TEcount's zero rows
+The long table keeps upstream's output semantics with one clarified label:
+`region_type` is `provirus` for ERVmap locus rows (an ERVmap row is a
+3,220-provirus interval, not a RepeatMasker fragment, so it carries no
+LTR/internal suffix; the label keeps proviruses from being silently dropped
+by `ltr`/`internal` filters). `milli_div` is also empty for those rows: a
+provirus spans several RepeatMasker fragments and has no single divergence
+value, while RepeatMasker-derived locus rows carry their fragment's div.
+Zero-count rows from Telescope, SQuIRE and ERVmap are kept. TEcount's zero rows
 are omitted, as in upstream's `aggregate_expression.py`; `min_count` filters
 only the evidence table, never the long table.
 
@@ -191,7 +196,7 @@ families (see Tools table).
 |---|---|---|---|
 | `fastp` | `alignment::fastp_pe` / `fastp_se` | fastp 0.23.4 | same flags; the port splits paired/single-end and gates on `layout` (upstream branches on `fq2`) |
 | `star_align` | `alignment::star_align_pe` / `star_align_se` | STAR 2.7.7a | same flags; upstream pins `--limitBAMsortRAM` (~39 GB), the port passes it only when `star_limit_bam_sort_ram > 0` |
-| `samtools_sort` | `alignment::samtools_sort` | samtools 1.15.1 | same `sort -m 2G` + index in one rule |
+| `samtools_sort` | `alignment::samtools_sort` | samtools 1.15.1 | `sort -@ {threads} -m 512M` + index in one rule; upstream's `-@ 8 -m 2G` requests 16 GB against an 8 GB allocation (see Deviations) |
 | `gene_counts` | `alignment::featurecounts_pe` / `featurecounts_se` | subread 2.0.1 | same flags incl. `-O` (upstream `44a6673`; a read counts for every gene it overlaps); `-p` only for paired-end, `-s 0` explicit |
 | `build_locus_gtf` | `annotation::build_locus_gtf` | python 3.10.8 | six-family filter instead of the 550-name dictionary (see Deviations); one rmsk fragment = one locus; GTF/exon/map rows sorted by the FASTA index contig order (`reference/genome.fa.fai`), not lexicographic chromosome names; a contig absent from the FASTA index fails closed |
 | `build_full_locus_map` | `annotation::build_full_locus_map` | python 3.10.8 | identical; uses the same FASTA-index contig ordering via `reference/genome.fa.fai` |
@@ -221,7 +226,7 @@ available.
 |---|---|---|
 | trim | fastp 0.23.4 | `--length_required 36 --qualified_quality_phred 20 --unqualified_percent_limit 40 --n_base_limit 5`; PE adds `--detect_adapter_for_pe` |
 | align | STAR 2.7.7a | `--outSAMunmapped Within --outFilterMismatchNmax 15 --outSAMattributes All --outFilterIntronMotifs RemoveNoncanonical --outSAMstrandField intronMotif --twopassMode Basic --quantMode GeneCounts --outSAMtype BAM Unsorted`; `--limitBAMsortRAM` only when `star_limit_bam_sort_ram > 0` |
-| sort/index | samtools 1.15.1 | `sort -m 2G` then `index` |
+| sort/index | samtools 1.15.1 | `sort -@ {threads} -m 512M` then `index` (upstream `-m 2G`; 8 x 2 GB exceeded the rule's 8 GB allocation) |
 | gene counts | subread 2.0.1 (featureCounts) | `-p` (PE only) `-O -s 0 -t exon -g gene_id` (unstranded, to match the TCASIA matrices; `-O` counts a read for every gene it overlaps) |
 | ERV definition | python 3.10.8 | `repFamily ∈ {ERV1, ERVK, ERVL, ERVL-MaLR, ERV1?, ERVL?}` — the two `?` families add the five uncertain-family dictionary names (LTR103_Mam, LTR103b_Mam, LTR55, LTR87, LTR89) and reproduce the upstream canonical primary-assembly set (693,078 loci / 550 subfamilies on chr1-22,X,Y; ltr 594,425 + internal 98,653); override `erv_families` to change |
 | ERVmap | STAR 2.7.7a + bedtools 2.31.1 | see below (fastp-trimmed reads) |
@@ -288,6 +293,24 @@ Intentional porting decisions:
   so all four tools quantify one trimmed read set; the strict-unique STAR
   parameters are unchanged. A boundary-stub provenance test asserts the
   trimmed paths, not raw FASTQ.
+- **`samtools sort` memory product fits the rule allocation**: upstream runs
+  `samtools sort -@ 8 -m 2G` (8 x 2 GB = 16 GB) while allocating 8 GB to the
+  rule, which the engine preflight flags as
+  `SCI-SORT-THREADS-MEM-PRODUCT` (kernel OOM risk in an 8 GB Slurm cgroup).
+  The port keeps 8 threads and the 8 GB allocation but sorts with `-m 512M`
+  (8 x 512 MB = 4 GB, leaving room for merge buffers and overhead). This is a
+  memory-safety deviation from upstream; output is identical.
+  `test_workflow_hygiene.py` asserts `(-m MB) x threads <= memory` and
+  `test/run.sh` fails if the engine reports the warning.
+- **featureCounts `-O` antisense double-counting is accepted and documented**:
+  the engine emits `SCI-FEATURECOUNTS-MULTI-OVERLAP` because `-O` assigns a
+  read to every overlapping gene, including opposite-strand overlaps. `-O` is
+  upstream's flag (`44a6673`) and is required to keep TCASIA-comparable gene
+  matrices: without it, the same-strand lncRNA AP002990.1 consumes the reads
+  of the fully overlapping EEF1G gene. The trade-off is a possible extra count
+  for antisense-overlapping gene pairs when a read overlaps both. Gene counts
+  are per-sample and terminal (no merge or ERV aggregation consumes them), so
+  ERV products are unaffected. The warning is expected, not silenced.
 - **SQuIRE's build label is fixed to hg38**: the workflow's references and the
   official ERVmap BED are GRCh38, so there is no `squire_build` knob. The
   clean_folder files are `hg38_all.bed` / `hg38_all_copies.txt`, the fetch GTF
@@ -442,7 +465,10 @@ missing-index notices), and paired- and single-end dry-runs both pass.
   EXIT traps on every rule, ERVmap/alignment trimmed-read provenance, conda
   environment resolution, no container runtime in rule shells,
   `config.aggregate_samples` vs `[[sample_groups]]` sync, FASTA-index inputs
-  on both locus-builder rules, and metadata/README consistency.
+  on both locus-builder rules, the `samtools sort` memory product against its
+  rule allocation, README documentation of the accepted featureCounts `-O`
+  overlap warning and ERVmap `provirus`/empty-`milli_div` semantics, and
+  metadata/README consistency.
 - `test/test_env_pins.py` — static exact-pin audit of every `envs/*.yaml`
   (including SQuIRE's full Python 2.7 conda closure: stringtie 1.3.3b, six
   1.16.0, python 2.7.15, urllib3 1.25.8, certifi 2019.9.11, cryptography 2.8,
@@ -470,7 +496,7 @@ missing-index notices), and paired- and single-end dry-runs both pass.
   `ervmap_count` empty/truncated guards; contig-mismatch guard; annotation,
   normalisation and manifest-driven aggregation rule shells with numeric
   assertions and stale-removal checks.
-- `test/test_mutations.py` — thirteen revert-sensitivity mutations (unpinned
+- `test/test_mutations.py` — fifteen revert-sensitivity mutations (unpinned
   StringTie, removed conda and pip cryptography closure pins, mutable SQuIRE commit,
   `-int`-only classifier, raw ERVmap input, removed Telescope trap, hg19
   accepted by the clean-folder script, ERVmap counted in `n_tools_support`,
