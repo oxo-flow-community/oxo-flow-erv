@@ -12,8 +12,11 @@ and internal-region consensuses but never enforced one naming convention:
     PREM2_ZM_I (RepeatMasker issue #288: the maintainer notes `-int` and `-I`
     were both used "so much for consistency"). Some libraries write `_int`.
 
-Every other ERV fragment in this annotation is an LTR (5'/3' LTR of a provirus
-or a solo LTR); the schema has only two region types, so that is the default.
+Every other RepeatMasker ERV fragment is an LTR (5'/3' LTR of a provirus or a
+solo LTR), so `classify_region` returns "ltr" by default. This fragment
+classifier has only those two region types (`ltr` and `internal`); the
+aggregated long table additionally labels ERVmap provirus rows `provirus` in
+`aggregate_expression.py`, because a provirus is not a RepeatMasker fragment.
 """
 import re
 

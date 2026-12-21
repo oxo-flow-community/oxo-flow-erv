@@ -350,11 +350,24 @@ class AggregateAndMergeTest(unittest.TestCase):
             self.assertNotIn(("squire", "subfamily", "AluSx"), keyed)
             erv_row = keyed[("ervmap", "locus", "ERVmap_provA")]
             self.assertEqual(erv_row["count"], "5.0")
-            # ERVmap provirus rows are labelled so ltr/internal filters keep them
+            # ERVmap locus rows carry the explicit third label; fragment-level
+            # ltr/internal filters still exclude proviruses (as upstream's
+            # empty value did), so downstream filters select `provirus`.
             self.assertEqual(erv_row["region_type"], "provirus")
             self.assertEqual(erv_row["milli_div"], "")
+            ltr_internal_loci = [r for r in rows
+                                 if r["level"] == "locus"
+                                 and r["region_type"] in {"ltr", "internal"}]
+            self.assertNotIn("ervmap",
+                             {r["tool"] for r in ltr_internal_loci})
+            provirus_loci = [r for r in rows if r["region_type"] == "provirus"]
+            self.assertEqual(
+                [(r["tool"], r["feature"], r["count"]) for r in provirus_loci],
+                [("ervmap", "ERVmap_provA", "5.0"),
+                 ("ervmap", "ERVmap_provZ", "1.0")])
             # rmsk-derived locus rows keep their own region_type and divergence
             tel_row = keyed[("telescope", "locus", "IAPEY4_I__chr1_1_2_+")]
+            self.assertEqual(tel_row["region_type"], "internal")
             self.assertEqual(tel_row["milli_div"], "50")
             self.assertEqual(keyed[("ervmap", "locus", "ERVmap_provZ")]["count"], "1.0")
             self.assertNotIn(("ervmap", "subfamily", "."), keyed)

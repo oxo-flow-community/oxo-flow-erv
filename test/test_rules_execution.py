@@ -545,8 +545,35 @@ class RulesExecutionTest(unittest.TestCase):
             ev_locus = [r for r in long_rows
                         if r["tool"] == "ervmap" and r["level"] == "locus"]
             self.assertEqual(len(ev_locus), 1)
+            self.assertEqual(ev_locus[0]["feature"], "ERVmap_prov1")
+            self.assertEqual(ev_locus[0]["count"], "2.0")
             self.assertEqual(ev_locus[0]["region_type"], "provirus")
             self.assertEqual(ev_locus[0]["milli_div"], "")
+            # Fragment-level ltr/internal filters exclude proviruses by design;
+            # retaining them requires selecting `provirus` explicitly.
+            ltr_internal_loci = [r for r in long_rows
+                                 if r["level"] == "locus"
+                                 and r["region_type"] in {"ltr", "internal"}]
+            self.assertEqual({r["tool"] for r in ltr_internal_loci},
+                             {"telescope", "tetranscripts", "squire"})
+            provirus_loci = [r for r in long_rows
+                             if r["region_type"] == "provirus"]
+            self.assertEqual(
+                [(r["tool"], r["feature"], r["count"])
+                 for r in provirus_loci],
+                [("ervmap", "ERVmap_prov1", "2.0")])
+            rmsk_locus = next(r for r in long_rows
+                              if r["tool"] == "telescope"
+                              and r["level"] == "locus")
+            self.assertEqual(rmsk_locus["feature"], "MER41-int__chr1_1_2_+")
+            self.assertEqual(rmsk_locus["count"], "10.0")
+            self.assertEqual(rmsk_locus["region_type"], "internal")
+            self.assertEqual(rmsk_locus["milli_div"], "52")
+            ev_sub = [r for r in long_rows
+                      if r["tool"] == "ervmap" and r["level"] == "subfamily"]
+            self.assertEqual(
+                [(r["feature"], r["count"], r["region_type"]) for r in ev_sub],
+                [("MER41-int", "2.0", "internal")])
 
             # Removed cohort/sample entries left in per_sample must not enter
             # the merged products and are cleaned up by merge_expression.py.
