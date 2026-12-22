@@ -239,6 +239,7 @@ oxo-flow run main.oxoflow -j 16 layout=se
    star_limit_bam_sort_ram = 0
    star_sjdb_overhang = 149        # 150 bp reads: read length - 1
    star_genome_sa_index_nbases = 14
+   star_build_threads = 8         # STAR --runThreadN for the index builder
    ervmap_multimap_nmax = 1
    ervmap_mismatch_nover_lmax = 0.02
    ervmap_align_intron_min = 20
@@ -260,10 +261,13 @@ oxo-flow run main.oxoflow -j 16 layout=se
    are used only when the STAR index builder runs: if you pre-build the index
    at `star_index_dir`, keep the sentinel `genomeParameters.txt` there and the
    builder is skipped. The `[[references]]` builder's `source`, `output` and
-   `build` follow `[config]`; edit its `threads` / `memory` (default 8 / 16G)
-   only if you want different builder resources. The example's
-   `aggregate_samples` matches the `[[sample_groups]]` edit in step 2; keep
-   both in sync for your own cohort/sample names.
+   `build` follow `[config]`: STAR's real `--runThreadN` comes from
+   `star_build_threads` (default 8). The `[[references]]` `threads` / `memory`
+   (default 8 / 16G) are the scheduler resource request only — they do not
+   change the STAR command; raise `star_build_threads` to give the builder
+   more real threads and keep the scheduler request at least that large. The
+   example's `aggregate_samples` matches the `[[sample_groups]]` edit in
+   step 2; keep both in sync for your own cohort/sample names.
 5. Validate, preview, then run:
 
    ```bash
@@ -311,7 +315,7 @@ the scheduler/profile default apply or add one for your cluster.
 
 | Rule(s) | threads | memory | Notes |
 |---|---|---|---|
-| `[[references]] star_index_dir` builder | 8 | 16G | Runs only when `{star_index_dir}/genomeParameters.txt` is absent; skipped when pre-built. |
+| `[[references]] star_index_dir` builder | 8 | 16G | Scheduler request only; STAR's real `--runThreadN` comes from `star_build_threads` (default 8). Runs only when `{star_index_dir}/genomeParameters.txt` is absent or older than the sources; skipped when the sentinel is fresh. |
 | `alignment::fastp_pe`, `alignment::fastp_se` | 8 | not declared | Only the active layout variant runs. |
 | `alignment::star_align_pe`, `alignment::star_align_se` | 10 | 32G | Shared BAM alignment; only the active layout variant runs. |
 | `alignment::samtools_sort` | 8 | 8G | Sorts with `-m 512M` (8 × 512 MB = 4 GB, inside 8G). |
@@ -330,8 +334,12 @@ the scheduler/profile default apply or add one for your cluster.
 
 Before a real GRCh38/hg38 run:
 
-- [ ] Install oxo-flow v0.36.1 (or a release satisfying `min_version = 0.13.1`)
-      and conda/mamba for the exact-pinned `envs/*.yaml` environments.
+- [ ] Install oxo-flow v0.36.1 or newer (recommended) and conda/mamba for the
+      exact-pinned `envs/*.yaml` environments. The workflow declares
+      `min_version = 0.13.1`: engines 0.13.1–0.35.x run the workflow and pass
+      the acceptance suite (the pre-built-index skip is verified at runtime
+      there), but only engines >= 0.36.0 also reflect the skip in dry-run
+      output (see [Troubleshooting](#troubleshooting)).
 - [ ] Stage the GRCh38/hg38 references: primary-assembly genome FASTA, GENCODE
       GTF, UCSC `hg38_rmsk.txt` (17 columns), and the ERVmap BED **with `chr`
       prefixes**. The workflow is hg38-only; other builds are rejected.
@@ -339,8 +347,10 @@ Before a real GRCh38/hg38 run:
       containing `genomeParameters.txt` (the builder is skipped, including
       under `--rerun`) or let the builder run with `star_sjdb_overhang` =
       read length − 1 (e.g. 149) and `star_genome_sa_index_nbases = 14`
-      (the shipped 99 / 6 are fixture-only). Raise the builder's `threads` /
-      `memory` in `[[references]]` if your cluster needs it.
+      (the shipped 99 / 6 are fixture-only). Raise `star_build_threads`
+      (STAR's real `--runThreadN`) and/or the `[[references]]` `threads` /
+      `memory` scheduler request if your cluster needs it; keep the scheduler
+      request at or above `star_build_threads`.
 - [ ] Replace `[config]` using the complete example in
       [Running on your own data](#running-on-your-own-data) (keep all keys);
       set `layout` to `"pe"` or `"se"`, `reads_dir`, `out_dir` and reference
@@ -359,7 +369,9 @@ Before a real GRCh38/hg38 run:
       16G) and keep `samtools sort`'s `-m` × threads within its 8G allocation.
 - [ ] Run `oxo-flow validate main.oxoflow`, `oxo-flow lint main.oxoflow`, and
       `oxo-flow dry-run main.oxoflow`; confirm the layout branch, reference
-      plan and sample manifest, then run `oxo-flow run main.oxoflow -j N`
+      plan and sample manifest (on engines < 0.36.0 the dry-run always lists
+      the reference build, even with a pre-built sentinel; actual runs still
+      honor the sentinel), then run `oxo-flow run main.oxoflow -j N`
       (use `--rerun` to force a fresh execution).
 - [ ] Inspect `{out_dir}/aggregate/qc_per_sample.tsv` (expect no
       `ZERO_COUNTS`; `LOW_COUNTS` is normal on the tiny fixture), per-tool logs
@@ -720,7 +732,11 @@ including the 2026-12-20 scientific fixes, the 2026-12-21 `samtools sort
 config-driven STAR reference builder — change the verified surface and still
 require a fresh end-to-end verification before new live evidence is bound.
 Locally, `validate`, `lint`, paired/single-end dry-runs, the full test suite
-and the boundary-stub rule tests pass on engine 0.36.1. The single-end branch
+and the boundary-stub rule tests pass on engine 0.36.1 — and the full
+`test/run.sh` suite passes identically on engines 0.13.1, 0.17.0, 0.35.0,
+0.35.1 and 0.38.0, with the reference-sentinel dry-run assertions branching
+on engine version and the pre-built-index skip executed at runtime with a
+stub STAR on each. The single-end branch
 (`layout = "se"`) is validate/lint/dry-run and boundary-stub verified but has
 not been exercised end-to-end; the fixtures do not exercise hg38-scale
 resources. The 100 bp fixture-matched `squire_read_length` must be changed for
@@ -740,7 +756,7 @@ limits and the historical end-to-end verification record are in
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | `validate` warns that `test/fixtures/reference/STAR_index/genomeParameters.txt` does not exist on a fresh clone | The tiny fixture STAR index is not shipped; the `[[references]]` builder creates it | Expected for the fixture; run the workflow, or `--skip-ref-build` with a pre-built index. For real data set `star_index_dir` (see above). |
-| Dry-run still lists `References: 1 reference build would run: star_index_dir` after you pre-built an index | The freshness sentinel is the exact path `{config.star_index_dir}/genomeParameters.txt`; a different directory or a missing sentinel file is not recognised | Put `genomeParameters.txt` in the configured `star_index_dir`; the config-driven builder is then skipped (also under `--rerun`). `--skip-ref-build` suppresses reference builds explicitly. |
+| Dry-run still lists `References: 1 reference build would run: star_index_dir` after you pre-built an index | The freshness sentinel is the exact path `{config.star_index_dir}/genomeParameters.txt` **and it must be newer than the source FASTA/GTF**; a different directory, a missing sentinel file, or a sentinel older than the sources is not treated as fresh | Put a fresh `genomeParameters.txt` in the configured `star_index_dir`: actual runs then skip the builder on every supported engine (0.13.1+), including under `--rerun`, and `--skip-ref-build` suppresses it explicitly. On engines >= 0.36.0 the dry-run also stops listing the line; on 0.13.1–0.35.x the dry-run still lists it (cosmetic only — the run itself skips the builder; the acceptance suite executes the skip path at runtime on all supported engines). |
 | Validation reports `E010: input file ... does not exist` | Real reference/read paths are missing or still the example's `/path/to/...` placeholders | Create/stage the files and update `genome_fa`, `gene_gtf`, `rmsk_table`, `ervmap_bed`, `star_index_dir` and `reads_dir`. |
 | Validation reports `E005` undefined-config errors after copying the example | A partial snippet replaced `[config]`, dropping required keys | Replace the whole `[config]` block with the complete example in [Running on your own data](#running-on-your-own-data); every required key is included. |
 | `check_bed_contigs.py` fails, or ERVmap rows are all zero (`ZERO_COUNTS` in `qc_per_sample.tsv`) | The ERVmap BED lacks `chr` prefixes while the genome/BAM uses them, or contigs disagree with the FASTA index | Use the ERVmap BED with `chr` prefixes and contig names matching the genome FASTA; do not bypass the guard. |
@@ -753,7 +769,7 @@ limits and the historical end-to-end verification record are in
 | Warning `SCI-FEATURECOUNTS-MULTI-OVERLAP` | Expected: upstream featureCounts `-O` counts a read for every overlapping gene, including opposite-strand overlaps | Keep `-O` for TCASIA-comparable gene matrices; gene counts are terminal and do not affect ERV products (see [Deviations](#deviations-from-erv-pipeline)). |
 | Warning `SCI-SORT-THREADS-MEM-PRODUCT`, or `samtools sort` is killed for memory | `-m` × threads exceeds the rule's memory allocation | The workflow uses `-m 512M` × 8 = 4 GB inside the 8G allocation; if you override threads or memory, keep the product within the allocation. |
 | `LOW_COUNTS` QC flags on the shipped fixture | Expected: the synthetic kit has only a few reads, so totals stay below the QC threshold while remaining positive | Check that counts are positive and not `ZERO_COUNTS`; on real data set `squire_read_length` and QC flags reflect sequencing depth. |
-| `oxo-flow` rejects the workflow as too old or unknown syntax | Engine older than `min_version = 0.13.1` or mismatched with the tested surface | Install the CI-pinned oxo-flow v0.36.1 (or a newer release); see [Installation](#installation). |
+| `test/run.sh` reports `oxo-flow X is too old; this workflow needs >= 0.13.1` | The acceptance suite's own version guard fired. The engines themselves do not enforce `min_version` (v0.12.0 still validates, but it leaves rule `{log}` placeholders unexpanded, so real runs fail) | Install the CI-pinned oxo-flow v0.36.1 (or a newer release); see [Installation](#installation). |
 | Expected PE rules are skipped when using single-end data, or vice versa | Layout gating: `layout = "se"` runs `fastp_se` / `star_align_se` / `featurecounts_se` / `ervmap_star_se` and skips their PE variants (and conversely) | Set `layout` consistently and provide matching `_1` (and `_2` for PE) FASTQs. The single-end branch is not yet end-to-end verified. |
 
 ## Source

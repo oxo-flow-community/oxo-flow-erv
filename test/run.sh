@@ -14,7 +14,9 @@ if [ -z "$HAVE" ]; then
 fi
 if [ "$(printf '%s\n%s\n' "$REQ" "$HAVE" | sort -V | head -1)" != "$REQ" ]; then
     echo "oxo-flow $HAVE is too old; this workflow needs >= $REQ"
-    echo "(older engines reject namespaced rule names such as ervmap::ervmap_count)"
+    echo "(mirrors min_version = 0.13.1 in main.oxoflow; engines do not"
+    echo " enforce it themselves — v0.12.0 validates but leaves rule {log}"
+    echo " placeholders unexpanded, so real runs fail)"
     exit 1
 fi
 echo "oxo-flow $HAVE"

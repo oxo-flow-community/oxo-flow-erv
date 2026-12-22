@@ -240,6 +240,28 @@ MUTATIONS = [
         "module": "test_workflow_hygiene.py",
         "selector": "WorkflowHygieneTest.test_aggregate_manifest_matches_sample_groups",
     },
+    {
+        "name": "builder_runthreadn_hardcoded",
+        "path": "main.oxoflow",
+        "old": "--runThreadN {config.star_build_threads}",
+        "new": "--runThreadN 8",
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_reference_builder_follows_config_and_sentinel_is_documented",
+    },
+    {
+        "name": "readme_builder_threads_sched_only_doc_reverted",
+        "path": "README.md",
+        "old": (
+            "STAR's real `--runThreadN` comes from\n"
+            "   `star_build_threads` (default 8). The `[[references]]` `threads` / `memory`\n"
+            "   (default 8 / 16G) are the scheduler resource request only — they do not\n"
+            "   change the STAR command"),
+        "new": (
+            "edit its `threads` / `memory` (default 8 / 16G)\n"
+            "   only if you want different builder resources"),
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_reference_builder_follows_config_and_sentinel_is_documented",
+    },
 ]
 
 

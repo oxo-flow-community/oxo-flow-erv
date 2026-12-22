@@ -20,9 +20,11 @@ Pins the invariants that are easy to regress without a full run:
     `merge_aggregate` passes the manifest plus active samples instead of
     globbing per-sample tables;
   * both locus-builder rules consume the FASTA index for contig ordering;
-  * the config-driven STAR reference builder follows `[config]` and a
-    pre-built `genomeParameters.txt` sentinel skips it (statically and, when
-    an engine is available, by dry-run);
+  * the config-driven STAR reference builder follows `[config]` (including
+    `star_build_threads` for the real STAR `--runThreadN`) and a pre-built
+    `genomeParameters.txt` sentinel skips it (statically; by version-aware
+    dry-run and an executed runtime stub-STAR probe when an engine is
+    available);
   * README Markdown tables are well formed after unescaping `\\|`, and the
     complete real-reference `[config]` example covers every required key with
     consistent read length/overhang (and validates with an engine when
@@ -250,6 +252,25 @@ def find_engine():
     if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
         return candidate
     return None
+
+
+def engine_version_tuple(engine):
+    """Return the engine version as a tuple of ints, e.g. (0, 13, 1).
+
+    Returns None when the version cannot be determined. Engine surfaces differ
+    by version (dry-run headers, reference-sentinel awareness), so the
+    engine-backed tests branch on this instead of assuming a newer-only
+    output format.
+    """
+    try:
+        proc = subprocess.run(
+            [engine, "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"(\d+(?:\.\d+)+)", proc.stdout + proc.stderr)
+    if not match:
+        return None
+    return tuple(int(part) for part in match.group(1).split("."))
 
 
 def parse_sample_groups():
@@ -642,18 +663,38 @@ class WorkflowHygieneTest(unittest.TestCase):
         for placeholder in (
                 "{config.star_index_dir}", "{config.genome_fa}",
                 "{config.gene_gtf}", "{config.star_sjdb_overhang}",
-                "{config.star_genome_sa_index_nbases}"):
+                "{config.star_genome_sa_index_nbases}",
+                "{config.star_build_threads}"):
             self.assertIn(placeholder, ref,
                           "STAR reference builder must follow config keys")
         config = parse_flat_config(main_text)
         self.assertEqual(config.get("star_sjdb_overhang"), "99")
         self.assertEqual(config.get("star_genome_sa_index_nbases"), "6")
+        self.assertEqual(config.get("star_build_threads"), "8")
+        self.assertIn("--runThreadN {config.star_build_threads}", ref)
+        self.assertNotIn(
+            "--runThreadN 8", ref,
+            "builder STAR threads must come from star_build_threads, "
+            "not a hard-coded literal")
         readme = README.read_text()
         self.assertIn(
             "`[[references]] star_index_dir` entry follows `[config]`", readme)
         self.assertIn("builder is skipped automatically", readme)
         self.assertIn("star_sjdb_overhang", readme)
         self.assertIn("star_genome_sa_index_nbases", readme)
+        # The builder's real STAR thread count is star_build_threads; the
+        # [[references]] threads/memory are scheduler requests only. The
+        # README must say exactly that and must not advise raising
+        # [[references]] threads expecting a different --runThreadN.
+        self.assertIn("star_build_threads", readme)
+        self.assertIn(
+            "scheduler resource request only", readme,
+            "README must state that [[references]] threads/memory do not "
+            "change the STAR builder command")
+        self.assertNotIn(
+            "only if you want different builder resources", readme,
+            "README must not claim [[references]] threads changes the "
+            "builder resources")
         metadata = METADATA.read_text()
         self.assertIn("builder follows [config]", metadata)
         for old in ("hard-coded to the test fixture",
@@ -691,6 +732,17 @@ class WorkflowHygieneTest(unittest.TestCase):
         engine = find_engine()
         if not engine:
             self.skipTest("oxo-flow not on PATH (set OXO); engine dry-run check skipped")
+        version = engine_version_tuple(engine)
+        # Only engines >= 0.36.0 are sentinel-aware in dry-run output: with a
+        # pre-built genomeParameters.txt they print a Plan: and omit the
+        # "References: ... would run" line. Older engines back to min_version
+        # 0.13.1 still list the builder line there (cosmetic only — actual
+        # runs skip the builder, which is executed and asserted by
+        # test_reference_sentinel_skips_builder_at_runtime), and engines
+        # < 0.36.0 header the dry-run "DAG: (dry-run)" instead of "Plan:".
+        # Assertions therefore branch on the engine version instead of
+        # assuming a newer-only output format.
+        dry_run_sentinel_aware = bool(version) and version >= (0, 36, 0)
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             home = tmp_path / "home"
@@ -714,30 +766,222 @@ class WorkflowHygieneTest(unittest.TestCase):
             prebuilt_proc = dry([], prebuilt)
             prebuilt_output = prebuilt_proc.stdout + prebuilt_proc.stderr
             self.assertEqual(prebuilt_proc.returncode, 0, prebuilt_output[-1000:])
-            self.assertIn("Plan:", prebuilt_output)
-            self.assertNotIn(
-                "References:", prebuilt_output,
-                "pre-built genomeParameters.txt must skip the reference builder")
+            if dry_run_sentinel_aware:
+                self.assertIn("Plan:", prebuilt_output)
+                self.assertNotIn(
+                    "References:", prebuilt_output,
+                    "pre-built genomeParameters.txt must skip the reference builder")
+            else:
+                # Older supported engines list the would-run builder in
+                # dry-run even with the sentinel present; the line must name
+                # the configured reference and must not be a hard error.
+                self.assertIn("References:", prebuilt_output)
+                self.assertIn("star_index_dir", prebuilt_output)
 
             rerun_proc = dry(["--rerun"], prebuilt)
             rerun_output = rerun_proc.stdout + rerun_proc.stderr
             self.assertEqual(rerun_proc.returncode, 0, rerun_output[-1000:])
-            self.assertNotIn("References:", rerun_output,
-                             "--rerun must still reuse a pre-built index sentinel")
+            if dry_run_sentinel_aware:
+                self.assertNotIn(
+                    "References:", rerun_output,
+                    "--rerun must still reuse a pre-built index sentinel")
+            else:
+                self.assertIn("References:", rerun_output)
 
             empty_proc = dry([], empty)
             empty_output = empty_proc.stdout + empty_proc.stderr
             self.assertEqual(empty_proc.returncode, 0, empty_output[-1000:])
-            self.assertIn(
-                "References: 1 reference build would run: star_index_dir",
-                empty_output)
+            self.assertRegex(
+                empty_output,
+                r"References: 1 reference build(\(s\))? would run: star_index_dir")
             self.assertIn(str(empty / "genomeParameters.txt"), empty_output)
 
             skip_proc = dry(["--skip-ref-build"], empty)
             skip_output = skip_proc.stdout + skip_proc.stderr
             self.assertEqual(skip_proc.returncode, 0, skip_output[-1000:])
-            self.assertNotIn("References:", skip_output,
-                             "--skip-ref-build must suppress reference builds")
+            self.assertNotIn(
+                "References:", skip_output,
+                "--skip-ref-build must suppress reference builds")
+
+    def test_reference_sentinel_skips_builder_at_runtime(self):
+        """Execute the reference-sentinel skip path with a real engine run.
+
+        The dry-run sentinel check above can only observe newer engines'
+        output; this probe executes an actual `oxo-flow run` on every engine
+        >= min_version (0.13.1) with stub `fastp` / `STAR` tools and an
+        env-less workflow copy: with a pre-built sentinel the STAR
+        genomeGenerate builder must never be invoked (fresh run and --rerun),
+        while an empty index directory must attempt it and fail.
+        """
+        engine = find_engine()
+        if not engine:
+            self.skipTest("oxo-flow not on PATH (set OXO); engine runtime check skipped")
+        version = engine_version_tuple(engine)
+        if version and version < (0, 13, 1):
+            self.skipTest(
+                f"engine {'.'.join(map(str, version))} is below min_version "
+                "0.13.1; runtime sentinel check needs the {log} placeholder support")
+        ignore = shutil.ignore_patterns(
+            ".git", "results", "__pycache__", "*.pyc", ".oxo-flow",
+            "STAR_index", "*.fai")
+        star_stub_template = (
+            "#!/usr/bin/env bash\n"
+            "printf 'STAR %s\\n' \"$*\" >> '@STUB_LOG@'\n"
+            "for arg in \"$@\"; do\n"
+            "  if [ \"$arg\" = \"genomeGenerate\" ]; then\n"
+            "    echo \"stub STAR: genomeGenerate invoked\" >> '@STUB_LOG@'\n"
+            "    exit 3\n"
+            "  fi\n"
+            "done\n"
+            "prefix=\"\"\n"
+            "prev=\"\"\n"
+            "for arg in \"$@\"; do\n"
+            "  [ \"$prev\" = \"--outFileNamePrefix\" ] && prefix=\"$arg\"\n"
+            "  prev=\"$arg\"\n"
+            "done\n"
+            "mkdir -p \"$(dirname \"${prefix}Aligned.out.bam\")\"\n"
+            "printf 'stub BAM\\n' > \"${prefix}Aligned.out.bam\"\n"
+            "printf 'stub log final\\n' > \"${prefix}Log.final.out\"\n"
+            "exit 0\n")
+        fastp_stub_template = (
+            "#!/usr/bin/env bash\n"
+            "printf 'fastp %s\\n' \"$*\" >> '@STUB_LOG@'\n"
+            "out1=\"\"; out2=\"\"; html=\"\"; json=\"\"\n"
+            "prev=\"\"\n"
+            "for arg in \"$@\"; do\n"
+            "  case \"$prev\" in\n"
+            "    -o) out1=\"$arg\";; -O) out2=\"$arg\";;"
+            " --html) html=\"$arg\";; --json) json=\"$arg\";;\n"
+            "  esac\n"
+            "  prev=\"$arg\"\n"
+            "done\n"
+            "mkdir -p \"$(dirname \"$out1\")\" \"$(dirname \"${out2:-$out1}\")\""
+            " \"$(dirname \"${html:-$out1}\")\" \"$(dirname \"${json:-$out1}\")\"\n"
+            "printf 'stub R1\\n' > \"$out1\"\n"
+            "printf 'stub R2\\n' > \"${out2:-$out1}\"\n"
+            "printf 'stub html\\n' > \"${html:-$out1}\"\n"
+            "printf 'stub json\\n' > \"${json:-$out1}\"\n"
+            "exit 0\n")
+        # samtools/bedtools stubs keep the run deterministic on bare hosts
+        # (CI has neither): they satisfy the annotation/sort rules with
+        # non-empty placeholder outputs so execution reliably reaches the
+        # (stubbed) STAR alignment regardless of which real tools exist.
+        samtools_stub_template = (
+            "#!/usr/bin/env bash\n"
+            "printf 'samtools %s\\n' \"$*\" >> '@STUB_LOG@'\n"
+            "sub=\"$1\"\n"
+            "out=\"\"; prev=\"\"; last=\"\"\n"
+            "for arg in \"$@\"; do\n"
+            "  [ \"$prev\" = \"-o\" ] && out=\"$arg\"\n"
+            "  prev=\"$arg\"; last=\"$arg\"\n"
+            "done\n"
+            "case \"$sub\" in\n"
+            "  faidx)\n"
+            "    # The locus scripts only read contig names from the index,\n"
+            "    # so emit the real names from the FASTA headers.\n"
+            "    mkdir -p \"$(dirname \"$out\")\"\n"
+            "    awk '/^>/{print substr($0,2)\"\\t0\\t0\\t0\\t0\"}' \"$last\" > \"$out\"\n"
+            "    ;;\n"
+            "  sort|collate)\n"
+            "    mkdir -p \"$(dirname \"$out\")\"\n"
+            "    printf 'stub samtools %s\\n' \"$sub\" > \"$out\"\n"
+            "    ;;\n"
+            "  index)\n"
+            "    mkdir -p \"$(dirname \"$last\")\"\n"
+            "    printf 'stub samtools index\\n' > \"$last\"\n"
+            "    ;;\n"
+            "esac\n"
+            "exit 0\n")
+        bedtools_stub_template = (
+            "#!/usr/bin/env bash\n"
+            "printf 'bedtools %s\\n' \"$*\" >> '@STUB_LOG@'\n"
+            "# sort/coverage outputs are captured by the rule's shell\n"
+            "# redirection, so a non-empty stdout and exit 0 are enough.\n"
+            "printf 'stub bedtools output\\n'\n"
+            "exit 0\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            copy = tmp_path / "repo"
+            shutil.copytree(ROOT, copy, ignore=ignore)
+            # Strip conda env declarations: the probes run the workflow with
+            # PATH stubs instead of conda environments; environment plumbing
+            # is covered by the env tests and is not what is under test here.
+            for path in copy.rglob("*.oxoflow"):
+                path.write_text(re.sub(r"(?m)^conda\s*=.*$", "", path.read_text()))
+            stub_dir = tmp_path / "stub"
+            stub_dir.mkdir()
+            stub_log = tmp_path / "stub.log"
+            for name, template in (
+                    ("STAR", star_stub_template),
+                    ("fastp", fastp_stub_template),
+                    ("samtools", samtools_stub_template),
+                    ("bedtools", bedtools_stub_template)):
+                script = stub_dir / name
+                script.write_text(template.replace("@STUB_LOG@", str(stub_log)))
+                script.chmod(0o755)
+            # The sentinel must be newer than the staged sources: engine
+            # freshness treats a sentinel older than the source FASTA/GTF as
+            # stale and rebuilds (verified on 0.13.1 and 0.36.1).
+            prebuilt = tmp_path / "star_index"
+            prebuilt.mkdir()
+            (prebuilt / "genomeParameters.txt").write_text("stub index\n")
+            empty = tmp_path / "empty_index"
+            empty.mkdir()
+            home = tmp_path / "home"
+            temp = tmp_path / "tmp"
+            home.mkdir()
+            temp.mkdir()
+
+            def run(flags, sentinel_dir):
+                env = dict(os.environ, HOME=str(home), TMPDIR=str(temp))
+                env["PATH"] = f"{stub_dir}{os.pathsep}{env.get('PATH', '')}"
+                return subprocess.run(
+                    [engine, "--no-color", "run", "main.oxoflow",
+                     "--skip-env-setup", "--keep-going", "--samples", "first:1",
+                     f"star_index_dir={sentinel_dir}", *flags],
+                    cwd=str(copy), env=env, capture_output=True, text=True,
+                    timeout=300)
+
+            def reset():
+                stub_log.unlink(missing_ok=True)
+                shutil.rmtree(copy / "results", ignore_errors=True)
+                shutil.rmtree(copy / ".oxo-flow", ignore_errors=True)
+
+            reset()
+            prebuilt_proc = run([], prebuilt)
+            prebuilt_output = prebuilt_proc.stdout + prebuilt_proc.stderr
+            log_text = stub_log.read_text() if stub_log.exists() else ""
+            self.assertNotIn(
+                "failed to build reference", prebuilt_output, prebuilt_output[-1000:])
+            self.assertTrue(stub_log.exists(),
+                            "the run never reached the stubbed tools:\n"
+                            + prebuilt_output[-1500:])
+            self.assertNotIn(
+                "genomeGenerate", log_text,
+                "a pre-built genomeParameters.txt sentinel must skip the "
+                "STAR genomeGenerate builder on an actual run")
+            self.assertIn("--readFilesIn", log_text,
+                          "the run must reach the (stubbed) STAR alignment")
+
+            rerun_proc = run(["--rerun"], prebuilt)
+            rerun_output = rerun_proc.stdout + rerun_proc.stderr
+            rerun_log = stub_log.read_text() if stub_log.exists() else ""
+            self.assertNotIn(
+                "failed to build reference", rerun_output, rerun_output[-1000:])
+            self.assertNotIn(
+                "genomeGenerate", rerun_log,
+                "--rerun with a pre-built sentinel must not rebuild the index")
+
+            reset()
+            empty_proc = run([], empty)
+            empty_output = empty_proc.stdout + empty_proc.stderr
+            empty_log = stub_log.read_text() if stub_log.exists() else ""
+            self.assertNotEqual(
+                empty_proc.returncode, 0,
+                "without the sentinel the builder must attempt genomeGenerate "
+                "(the stub refuses it), so the run must fail:\n" + empty_output[-1000:])
+            self.assertIn("genomeGenerate", empty_log)
+            self.assertIn("Building star_index_dir", empty_output)
 
     def test_readme_reference_example_validates_with_engine(self):
         engine = find_engine()

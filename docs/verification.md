@@ -57,7 +57,12 @@ shell is strict with EXIT-trap scratch cleanup, stale-output clearing and
 staged fail-closed outputs. It also keeps the prior TEcount group-scoped
 scratch (`_tmp/{group}.{sample}.tecount`) and the 100 bp fixture matched
 `squire_read_length`. Because these changes alter the verified surface, a fresh end-to-end verification is required to bind new evidence; locally, `validate`, `lint`, paired/single-end dry-runs, the full test
-suite and the boundary-stub rule tests pass on engine 0.36.1. The
+suite and the boundary-stub rule tests pass on engine 0.36.1, and the full
+`bash test/run.sh` suite passes identically on engines 0.13.1, 0.17.0,
+0.35.0, 0.35.1 and 0.38.0 (official release assets, SHA-256-verified against
+each release's `SHA256SUMS.txt`; the reference-sentinel dry-run assertions
+branch on engine version and the pre-built-index skip is executed at runtime
+with a stub STAR on each). The
 `merge_expression.py` expected-tool guard remains in place (it exits non-zero
 when a tool is absent for a sample or for the whole run, instead of writing an
 `erv_subfamily_evidence.tsv` whose `n_tools_support` silently drops a tool from
@@ -72,9 +77,10 @@ further surface changes — `samtools sort -m 512M` (within the 8 GB allocation
 instead of upstream's `-m 2G`) and the explicit `region_type = "provirus"`
 label for ERVmap locus rows (previously empty) — and likewise require a fresh
 end-to-end verification. The 2026-12-23 usability fixes also make the
-`[[references]]` STAR index builder follow `[config]` (`genome_fa`,
-`star_index_dir`, `star_sjdb_overhang`, `star_genome_sa_index_nbases`) instead
-of hard-coded fixture paths, so a pre-built index sentinel is respected and
+`[[references]]` STAR index builder follow `[config]` (`genome_fa`, `gene_gtf`,
+`star_index_dir`, `star_sjdb_overhang`, `star_genome_sa_index_nbases`,
+`star_build_threads`) instead of hard-coded fixture paths and a hard-coded
+`--runThreadN 8`, so a pre-built index sentinel is respected and
 real-reference runs no longer schedule the fixture builder; this changes the
 resolved reference plan and likewise requires a fresh end-to-end verification.
 
@@ -100,8 +106,13 @@ resolved reference plan and likewise requires a fresh end-to-end verification.
   live-verification caveats for the 2026-12-21 surface changes, Markdown-table
   column validation across README tables, completeness/consistency of the
   README real-reference `[config]` example, config-driven STAR reference
-  builder/sentinel checks with an executed v0.36.1 dry-run when the engine is
-  available, and metadata/README consistency.
+  builder/sentinel checks — version-aware dry-run assertions (only engines
+  >= 0.36.0 reflect the sentinel skip in dry-run output; on 0.13.1–0.35.x the
+  dry-run still lists the build cosmetically) plus an executed runtime
+  stub-STAR probe that runs the real skip path (pre-built sentinel: no
+  `genomeGenerate` on a fresh run or under `--rerun`) and the empty-directory
+  build attempt on every engine >= min_version when an engine is available —
+  and metadata/README consistency.
 - `test/test_env_pins.py` — static exact-pin audit of every `envs/*.yaml`
   (including SQuIRE's full Python 2.7 conda closure: stringtie 1.3.3b, six
   1.16.0, python 2.7.15, urllib3 1.25.8, certifi 2019.9.11, cryptography 2.8,
@@ -129,7 +140,7 @@ resolved reference plan and likewise requires a fresh end-to-end verification.
   `ervmap_count` empty/truncated guards; contig-mismatch guard; annotation,
   normalisation and manifest-driven aggregation rule shells with numeric
   assertions and stale-removal checks.
-- `test/test_mutations.py` — twenty-five revert-sensitivity mutations, each
+- `test/test_mutations.py` — twenty-seven revert-sensitivity mutations, each
   reverting one fix and requiring the focused test to fail: unpinned StringTie;
   unpinned conda cryptography; unpinned pip cryptography requirement; mutable
   SQuIRE commit; `-int`-only classifier; raw ERVmap input; removed Telescope
@@ -143,4 +154,13 @@ resolved reference plan and likewise requires a fresh end-to-end verification.
   `region_type` reverted to the baseline empty-value wording; README false
   claim that proviruses are retained by `ltr`/`internal` filters; README
   empty-`milli_div` statement removed; README featureCounts `-O` mechanism
-  reverted to the old claim that the overlapping lncRNA takes EEF1G's reads.
+  reverted to the old claim that the overlapping lncRNA takes EEF1G's reads;
+  unescaped `\|` pipes in the README `chroms` table cell; `[[references]]`
+  `output` reverted to the hard-coded fixture path; the README pre-built-index
+  skip claim reverted to "the builder still runs"; the README real-reference
+  example dropping a required `[config]` key; the README example
+  `star_sjdb_overhang` diverging from read length − 1; the builder
+  `--runThreadN` reverted to a hard-coded `8` that ignores
+  `star_build_threads`; and the README builder-resources guidance reverted to
+  the claim that raising `[[references]]` `threads` changes STAR's thread
+  count.
