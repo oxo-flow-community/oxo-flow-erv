@@ -71,7 +71,12 @@ fresh end-to-end verification. The 2026-12-21 fixes add two
 further surface changes — `samtools sort -m 512M` (within the 8 GB allocation
 instead of upstream's `-m 2G`) and the explicit `region_type = "provirus"`
 label for ERVmap locus rows (previously empty) — and likewise require a fresh
-end-to-end verification.
+end-to-end verification. The 2026-12-23 usability fixes also make the
+`[[references]]` STAR index builder follow `[config]` (`genome_fa`,
+`star_index_dir`, `star_sjdb_overhang`, `star_genome_sa_index_nbases`) instead
+of hard-coded fixture paths, so a pre-built index sentinel is respected and
+real-reference runs no longer schedule the fixture builder; this changes the
+resolved reference plan and likewise requires a fresh end-to-end verification.
 
 ## Test layers (detail)
 
@@ -92,8 +97,11 @@ end-to-end verification.
   rule allocation, comment-stripped `featureCounts -O` command-line tokens for
   both layouts, README documentation of the accepted `-O` ambiguity-drop
   mechanism and ERVmap `provirus`/empty-`milli_div`/filter-exclusion semantics,
-  live-verification caveats for the 2026-12-21 surface changes, and
-  metadata/README consistency.
+  live-verification caveats for the 2026-12-21 surface changes, Markdown-table
+  column validation across README tables, completeness/consistency of the
+  README real-reference `[config]` example, config-driven STAR reference
+  builder/sentinel checks with an executed v0.36.1 dry-run when the engine is
+  available, and metadata/README consistency.
 - `test/test_env_pins.py` — static exact-pin audit of every `envs/*.yaml`
   (including SQuIRE's full Python 2.7 conda closure: stringtie 1.3.3b, six
   1.16.0, python 2.7.15, urllib3 1.25.8, certifi 2019.9.11, cryptography 2.8,
@@ -121,7 +129,7 @@ end-to-end verification.
   `ervmap_count` empty/truncated guards; contig-mismatch guard; annotation,
   normalisation and manifest-driven aggregation rule shells with numeric
   assertions and stale-removal checks.
-- `test/test_mutations.py` — twenty revert-sensitivity mutations, each
+- `test/test_mutations.py` — twenty-five revert-sensitivity mutations, each
   reverting one fix and requiring the focused test to fail: unpinned StringTie;
   unpinned conda cryptography; unpinned pip cryptography requirement; mutable
   SQuIRE commit; `-int`-only classifier; raw ERVmap input; removed Telescope

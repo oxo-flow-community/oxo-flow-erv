@@ -8,6 +8,26 @@
 
 [![CI](https://github.com/oxo-flow-community/oxo-flow-erv/actions/workflows/ci.yml/badge.svg)](https://github.com/oxo-flow-community/oxo-flow-erv/actions/workflows/ci.yml)
 
+## Table of contents
+
+- [Installation](#installation)
+- [Usage](#usage)
+  - [Shipped fixture run](#shipped-fixture-run)
+  - [Running on your own data](#running-on-your-own-data)
+  - [Configuration defaults and units](#configuration-defaults-and-units)
+  - [Scheduler resources](#scheduler-resources)
+  - [Production checklist](#production-checklist)
+- [Outputs](#outputs)
+- [Fidelity](#fidelity)
+- [Tools, versions and key parameters](#tools-versions-and-key-parameters)
+- [ERVmap: how it's run and pitfalls handled](#ervmap-how-its-run-and-pitfalls-handled)
+- [Deviations from ERV-pipeline](#deviations-from-erv-pipeline)
+- [Verification](#verification)
+- [Troubleshooting](#troubleshooting)
+- [Source](#source)
+- [License](#license)
+- [Community](#community)
+
 RNA-seq from FASTQ to a comparable ERV expression table. Reads are trimmed with
 fastp. The trimmed reads are aligned with STAR for the shared BAM, and ERVmap
 aligns the **same trimmed reads** with its own strict-unique STAR parameters;
@@ -93,22 +113,25 @@ paths are relative to the working directory by default.
 - `rmsk_table` — UCSC `hg38_rmsk.txt` (RepeatMasker table, 17 columns)
 - `ervmap_bed` — the ERVmap 3,220-provirus BED **with the `chr` prefix**
   (the official file has none; see [ERVmap](#ervmap-how-its-run-and-pitfalls-handled))
-- `star_index_dir` — STAR 2.7.7a index directory. A pre-built index is
-  reused when `{star_index_dir}/genomeParameters.txt` exists (the reference
-  sentinel). **The shipped `[[references]] star_index_dir` builder is
-  hard-coded to the tiny fixture** (`test/fixtures/reference/...`,
-  `--sjdbOverhang 99`, `--genomeSAindexNbases 6`) and does **not** follow the
-  `[config]` paths: for real hg38 either pre-build the STAR 2.7.7a index at
-  `star_index_dir` (including `genomeParameters.txt`) or edit the
-  `[[references]]` block (`source`, `output`, `build`: real paths,
-  `--sjdbOverhang` = read length − 1, `--genomeSAindexNbases 14` for hg38) —
-  simply changing `genome_fa`/`gene_gtf`/`star_index_dir` leaves the builder
-  pointing at the fixture. See the example under
+- `star_index_dir` — STAR 2.7.7a index directory. The auto-built
+  `[[references]] star_index_dir` entry follows `[config]`: its source is
+  `genome_fa`, its output/sentinel is `{star_index_dir}/genomeParameters.txt`,
+  and its STAR parameters come from `star_sjdb_overhang` and
+  `star_genome_sa_index_nbases` (defaults 99 / 6 are sized for the tiny
+  fixture). If `{star_index_dir}/genomeParameters.txt` already exists, the
+  builder is skipped automatically (also with `--rerun`; `--skip-ref-build`
+  suppresses reference builds explicitly). Otherwise it builds with those
+  config keys: for real hg38 either pre-build the STAR 2.7.7a index at
+  `star_index_dir` (including `genomeParameters.txt`) or set
+  `star_sjdb_overhang` = read length − 1 (e.g. 149 for 150 bp reads) and
+  `star_genome_sa_index_nbases = 14`. See the example under
   [Running on your own data](#running-on-your-own-data).
 - **Reads**: `reads_dir/<sample>_1.fastq.gz` (+ `_2.fastq.gz` when
   `layout = "pe"`), for every sample declared in `[[sample_groups]]`
-- **Compute**: up to 10 threads / 32 GB per STAR rule; conda/mamba at runtime
-  for the exact-pinned `envs/*.yaml`
+- **Compute**: STAR rules request up to 10 threads / 32 GB, ERVmap's STAR
+  9 threads / 32 GB, and the STAR reference builder 8 threads / 16 GB; see
+  [Scheduler resources](#scheduler-resources). conda/mamba is needed at
+  runtime for the exact-pinned `envs/*.yaml` environments.
 
 The shipped workflow is **GRCh38/hg38-only**: the reference kit, the official
 ERVmap BED and SQuIRE's fixed `hg38` clean_folder/fetch labels all agree.
@@ -188,10 +211,13 @@ oxo-flow run main.oxoflow -j 16 layout=se
 4. Point `[config]` at real hg38 references (`genome_fa`, `gene_gtf`,
    `rmsk_table`, `ervmap_bed` with `chr` prefix, `star_index_dir`), set
    `squire_read_length` to your read length, and set `layout = "se"` for
-   single-end data. For the STAR index either pre-build it at
-   `star_index_dir` (must contain `genomeParameters.txt`) or edit the
-   `[[references]]` builder as described above. Complete real-reference
-   example:
+   single-end data. The auto-built STAR index follows these keys: either
+   pre-build the STAR 2.7.7a index at `star_index_dir` with
+   `genomeParameters.txt` (the builder is then skipped automatically, including
+   under `--rerun`), or let the builder run with `star_sjdb_overhang` = read
+   length − 1 and `star_genome_sa_index_nbases = 14` for hg38. Complete
+   real-reference example (it replaces the whole `[config]` block, so every
+   required key is present; assumes 150 bp reads):
 
    ```toml
    [config]
@@ -203,21 +229,41 @@ oxo-flow run main.oxoflow -j 16 layout=se
    rmsk_table = "/path/to/hg38_rmsk.txt"
    ervmap_bed = "/path/to/ERVmap.chr.bed"
    star_index_dir = "/path/to/star_index"
-   squire_read_length = 100   # set to your actual read length
+   erv_families = "ERV1,ERVK,ERVL,ERVL-MaLR,ERV1?,ERVL?"
+   chroms = "^chr([0-9]+|X|Y)$"
+   fastp_min_length = 36
+   fastp_qualified_quality_phred = 20
+   fastp_unqualified_percent_limit = 40
+   fastp_n_base_limit = 5
+   star_out_filter_mismatch_nmax = 15
+   star_limit_bam_sort_ram = 0
+   star_sjdb_overhang = 149        # 150 bp reads: read length - 1
+   star_genome_sa_index_nbases = 14
+   ervmap_multimap_nmax = 1
+   ervmap_mismatch_nover_lmax = 0.02
+   ervmap_align_intron_min = 20
+   ervmap_align_intron_max = 1000000
+   ervmap_align_mates_gap_max = 1000000
+   ervmap_limit_bam_sort_ram = 0
+   telescope_max_iter = 200
+   telescope_theta_prior = 200000
+   telescope_ncpu = 1
+   squire_read_length = 150        # must match the actual read length
+   squire_patch = "on"
+   min_count = 2
    aggregate_samples = "my_cohort/sampleA,my_cohort/sampleB"
-
-   [[references]]
-   name = "star_index_dir"
-   source = "/path/to/GRCh38.primary_assembly.genome.fa"
-   output = "/path/to/star_index/genomeParameters.txt"
-   build = "mkdir -p /path/to/star_index && STAR --runMode genomeGenerate --genomeDir /path/to/star_index --genomeFastaFiles /path/to/GRCh38.primary_assembly.genome.fa --sjdbGTFfile /path/to/gencode.v34.annotation.gtf --sjdbOverhang 149 --genomeSAindexNbases 14 --runThreadN 8"
-   threads = 8
-   memory = "16G"
    ```
 
-   (Adjust `--sjdbOverhang` to your read length − 1; if you pre-build the
-   index, keep the sentinel `genomeParameters.txt` in `star_index_dir` so the
-   builder is skipped.)
+   The example uses 150 bp reads, so `squire_read_length = 150` and
+   `star_sjdb_overhang = 149` agree (read length − 1); change both together if
+   your reads differ. `star_sjdb_overhang` and `star_genome_sa_index_nbases`
+   are used only when the STAR index builder runs: if you pre-build the index
+   at `star_index_dir`, keep the sentinel `genomeParameters.txt` there and the
+   builder is skipped. The `[[references]]` builder's `source`, `output` and
+   `build` follow `[config]`; edit its `threads` / `memory` (default 8 / 16G)
+   only if you want different builder resources. The example's
+   `aggregate_samples` matches the `[[sample_groups]]` edit in step 2; keep
+   both in sync for your own cohort/sample names.
 5. Validate, preview, then run:
 
    ```bash
@@ -235,12 +281,14 @@ oxo-flow run main.oxoflow -j 16 layout=se
 | `out_dir` | `results` | Output root; all per-tool outputs live under `{out_dir}/{tool}/{group}/{sample}/`. |
 | `genome_fa`, `gene_gtf` | `test/fixtures/reference/genome.fa`, `.../genes.gtf` | Genome FASTA and GENCODE GTF (featureCounts, TEcount, SQuIRE fetch). |
 | `rmsk_table`, `ervmap_bed` | `test/fixtures/reference/rmsk.txt`, `.../ERVmap.bed` | UCSC RepeatMasker table and chr-prefixed ERVmap 3,220-provirus BED. |
-| `star_index_dir` | `test/fixtures/reference/STAR_index` | STAR 2.7.7a index directory; see the fixture builder note above. |
+| `star_index_dir` | `test/fixtures/reference/STAR_index` | STAR 2.7.7a index directory; the builder follows `genome_fa` / `star_index_dir` and is skipped when `{star_index_dir}/genomeParameters.txt` exists. |
 | `erv_families` | `"ERV1,ERVK,ERVL,ERVL-MaLR,ERV1?,ERVL?"` | Comma-separated RepeatMasker `repFamily` allowlist; define the ERV annotation. |
-| `chroms` | `"^chr([0-9]+|X|Y)$"` | Regex keeping primary-assembly contigs (drops alt/fix/random/chrUn). |
+| `chroms` | `"^chr([0-9]+\|X\|Y)$"` | Regex keeping primary-assembly contigs (drops alt/fix/random/chrUn). |
 | fastp parameters | `fastp_min_length=36`, `fastp_qualified_quality_phred=20`, `fastp_unqualified_percent_limit=40`, `fastp_n_base_limit=5` | Min read length (bp), qualified quality (Phred), unqualified-limit (%), max N bases; PE adds `--detect_adapter_for_pe`. |
 | `star_out_filter_mismatch_nmax` | `15` | STAR `--outFilterMismatchNmax` (mismatches per read). |
 | `star_limit_bam_sort_ram` | `0` | Bytes for STAR `--limitBAMsortRAM`; `0` omits the flag. |
+| `star_sjdb_overhang` | `99` | STAR index builder `--sjdbOverhang`; fixture-sized (100 bp reads → 99). Set to read length − 1 (e.g. 149 for 150 bp) for real data; unused when a pre-built index sentinel exists. |
+| `star_genome_sa_index_nbases` | `6` | STAR index builder `--genomeSAindexNbases`; 6 for the 20 kb fixture, 14 for hg38; unused when a pre-built index sentinel exists. |
 | `ervmap_multimap_nmax`, `ervmap_mismatch_nover_lmax` | `1`, `0.02` | ERVmap STAR unique-mapping cap and mismatch fraction. |
 | `ervmap_align_intron_min`, `ervmap_align_intron_max`, `ervmap_align_mates_gap_max` | `20`, `1000000`, `1000000` | ERVmap STAR intron/mate-gap bounds in bp. |
 | `ervmap_limit_bam_sort_ram` | `0` | Bytes for ERVmap STAR `--limitBAMsortRAM`; `0` omits the flag. |
@@ -250,6 +298,80 @@ oxo-flow run main.oxoflow -j 16 layout=se
 | `min_count` | `2` | Count threshold (per sample, any sample in cohort) for `erv_subfamily_evidence.tsv`; does not filter per-sample or long tables. Set `1` for raw-count comparison. |
 | `aggregate_samples` | `"cohort_a/sample_01,cohort_b/sample_02"` | Explicit `GROUP/SAMPLE` manifest kept in sync with `[[sample_groups]]`; drives `merge_aggregate`. |
 | `[workflow] genome_build` | `"hg38"` | Fixed build label (no `squire_build` key; other builds are rejected). |
+| Scheduler resources | per-rule `[rules.resources]` / `[[references]]` | Threads and memory requested per rule; see [Scheduler resources](#scheduler-resources). |
+| `[[references]]` builder `threads`, `memory` | `8`, `"16G"` | Resources for the auto-built STAR index; only runs when `{star_index_dir}/genomeParameters.txt` is absent. |
+
+### Scheduler resources
+
+Each rule declares its own `[rules.resources]` in the module where it lives;
+the STAR index builder is declared by the `[[references]]` block in
+`main.oxoflow`. These are scheduler requests (threads and memory per rule), not
+`[config]` keys. `not declared` means the rule has no `memory = ...` key; let
+the scheduler/profile default apply or add one for your cluster.
+
+| Rule(s) | threads | memory | Notes |
+|---|---|---|---|
+| `[[references]] star_index_dir` builder | 8 | 16G | Runs only when `{star_index_dir}/genomeParameters.txt` is absent; skipped when pre-built. |
+| `alignment::fastp_pe`, `alignment::fastp_se` | 8 | not declared | Only the active layout variant runs. |
+| `alignment::star_align_pe`, `alignment::star_align_se` | 10 | 32G | Shared BAM alignment; only the active layout variant runs. |
+| `alignment::samtools_sort` | 8 | 8G | Sorts with `-m 512M` (8 × 512 MB = 4 GB, inside 8G). |
+| `alignment::featurecounts_pe`, `alignment::featurecounts_se` | 8 | not declared | Only the active layout variant runs. |
+| `annotation::*` (6 rules: `genome_fai`, `build_locus_gtf`, `build_full_locus_map`, `squire_clean_folder`, `ervmap_bed_sorted`, `ervmap_annotate`) | 1 | not declared | Lightweight reference/annotation builds. |
+| `ervmap::ervmap_star_pe`, `ervmap::ervmap_star_se` | 9 | 32G | Strict-unique ERVmap STAR; only the active layout variant runs. |
+| `ervmap::ervmap_count` | 1 | 8G | `bedtools coverage` over the provirus BED. |
+| `ervmap::ervmap_normalize` | 1 | not declared | Normalises raw ERVmap output. |
+| `telescope::telescope_assign` | 2 | 8G | `samtools collate` uses the 2 threads; Telescope itself gets `telescope_ncpu` (default 1). |
+| `tetranscripts::tetranscripts_count` | 1 | 8G | TEcount with gene + TE competition. |
+| `squire::squire_count` | 2 | 16G | SQuIRE `Count` on the shared BAM. |
+| `aggregate::aggregate_sample` | 1 | 8G | One shard per sample. |
+| `aggregate::merge_aggregate` | 1 | 4G | Merges active manifest tables into long/QC/evidence products. |
+
+### Production checklist
+
+Before a real GRCh38/hg38 run:
+
+- [ ] Install oxo-flow v0.36.1 (or a release satisfying `min_version = 0.13.1`)
+      and conda/mamba for the exact-pinned `envs/*.yaml` environments.
+- [ ] Stage the GRCh38/hg38 references: primary-assembly genome FASTA, GENCODE
+      GTF, UCSC `hg38_rmsk.txt` (17 columns), and the ERVmap BED **with `chr`
+      prefixes**. The workflow is hg38-only; other builds are rejected.
+- [ ] Set `star_index_dir` and either pre-build a STAR 2.7.7a index there
+      containing `genomeParameters.txt` (the builder is skipped, including
+      under `--rerun`) or let the builder run with `star_sjdb_overhang` =
+      read length − 1 (e.g. 149) and `star_genome_sa_index_nbases = 14`
+      (the shipped 99 / 6 are fixture-only). Raise the builder's `threads` /
+      `memory` in `[[references]]` if your cluster needs it.
+- [ ] Replace `[config]` using the complete example in
+      [Running on your own data](#running-on-your-own-data) (keep all keys);
+      set `layout` to `"pe"` or `"se"`, `reads_dir`, `out_dir` and reference
+      paths. Review `erv_families` and `chroms` only if you intend a different
+      ERV definition.
+- [ ] Put reads at `reads_dir/<sample>_1.fastq.gz` (+ `_2.fastq.gz` for PE),
+      update `[[sample_groups]]`, and keep `config.aggregate_samples` in sync
+      as `GROUP/SAMPLE` entries (sample names may repeat across groups).
+- [ ] Set `squire_read_length` to your actual read length (the default 100
+      matches only the 100 bp fixtures) and keep `star_sjdb_overhang` =
+      `squire_read_length` − 1 if the builder runs. Keep `squire_patch = "on"`
+      unless you deliberately want stock SQuIRE; choose `min_count` (default
+      `2`; set `1` for raw-count comparison).
+- [ ] Check [Scheduler resources](#scheduler-resources) against your cluster
+      (largest rules: STAR 10 threads / 32G, ERVmap STAR 9 / 32G, SQuIRE 2 /
+      16G) and keep `samtools sort`'s `-m` × threads within its 8G allocation.
+- [ ] Run `oxo-flow validate main.oxoflow`, `oxo-flow lint main.oxoflow`, and
+      `oxo-flow dry-run main.oxoflow`; confirm the layout branch, reference
+      plan and sample manifest, then run `oxo-flow run main.oxoflow -j N`
+      (use `--rerun` to force a fresh execution).
+- [ ] Inspect `{out_dir}/aggregate/qc_per_sample.tsv` (expect no
+      `ZERO_COUNTS`; `LOW_COUNTS` is normal on the tiny fixture), per-tool logs
+      under `{out_dir}/logs/`, and the long table. Remember ERVmap locus rows
+      have `region_type = "provirus"` and empty `milli_div`, so include
+      `provirus` explicitly in fragment-level filters that must retain them.
+- [ ] Note the verification boundary: the single-end branch is
+      validate/lint/dry-run and boundary-stub verified only, and revisions
+      after the 2026-12-15 live run (including the 2026-12-21 fixes and the
+      config-driven reference builder) require a fresh end-to-end run before
+      new live evidence is bound; see
+      [docs/verification.md](docs/verification.md).
 
 ## Outputs
 
@@ -589,20 +711,50 @@ SHA-256); `compat.yml` separately tests the latest release. On v0.36.1,
 unbuilt fixture STAR index), `lint` reports 0 errors (warnings are
 non-blocking), and paired- and single-end dry-runs pass.
 
-**Tested scope and limitations:** the default paired-end path has been
-verified end-to-end with real tools on the synthetic fixture kit; the
-single-end branch (`layout = "se"`) is validate/lint/dry-run and
-boundary-stub verified but has not been exercised end-to-end; the fixtures do
-not exercise hg38-scale resources. The 100 bp fixture-matched
-`squire_read_length` must be changed for real reads.
+**Tested scope and limitations:** the default paired-end path was verified
+end-to-end with real tools on the synthetic fixture kit at commit
+`5f13a5bb` (engine 0.35.1, 2026-12-15 surface; see
+[docs/verification.md](docs/verification.md)). Revisions after that live run —
+including the 2026-12-20 scientific fixes, the 2026-12-21 `samtools sort
+-m 512M` and `region_type = "provirus"` surface changes, and the
+config-driven STAR reference builder — change the verified surface and still
+require a fresh end-to-end verification before new live evidence is bound.
+Locally, `validate`, `lint`, paired/single-end dry-runs, the full test suite
+and the boundary-stub rule tests pass on engine 0.36.1. The single-end branch
+(`layout = "se"`) is validate/lint/dry-run and boundary-stub verified but has
+not been exercised end-to-end; the fixtures do not exercise hg38-scale
+resources. The 100 bp fixture-matched `squire_read_length` must be changed for
+real reads.
 
 `bash test/run.sh` executes the offline suite: family/chromosome filtering,
-aggregate schema and manifest rerun behavior, workflow hygiene, exact env pins
+aggregate schema and manifest rerun behavior, workflow hygiene (including the
+complete README example and Markdown-table checks), exact env pins
 (with linux-64 dry-run solve when conda/network are available), executed
-script branches, boundary-stub rule shells for all 22 rules, and 20
+script branches, boundary-stub rule shells for all 22 rules, and
 revert-sensitivity mutation checks. The detailed test layers, honest coverage
 limits and the historical end-to-end verification record are in
 [docs/verification.md](docs/verification.md).
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| `validate` warns that `test/fixtures/reference/STAR_index/genomeParameters.txt` does not exist on a fresh clone | The tiny fixture STAR index is not shipped; the `[[references]]` builder creates it | Expected for the fixture; run the workflow, or `--skip-ref-build` with a pre-built index. For real data set `star_index_dir` (see above). |
+| Dry-run still lists `References: 1 reference build would run: star_index_dir` after you pre-built an index | The freshness sentinel is the exact path `{config.star_index_dir}/genomeParameters.txt`; a different directory or a missing sentinel file is not recognised | Put `genomeParameters.txt` in the configured `star_index_dir`; the config-driven builder is then skipped (also under `--rerun`). `--skip-ref-build` suppresses reference builds explicitly. |
+| Validation reports `E010: input file ... does not exist` | Real reference/read paths are missing or still the example's `/path/to/...` placeholders | Create/stage the files and update `genome_fa`, `gene_gtf`, `rmsk_table`, `ervmap_bed`, `star_index_dir` and `reads_dir`. |
+| Validation reports `E005` undefined-config errors after copying the example | A partial snippet replaced `[config]`, dropping required keys | Replace the whole `[config]` block with the complete example in [Running on your own data](#running-on-your-own-data); every required key is included. |
+| `check_bed_contigs.py` fails, or ERVmap rows are all zero (`ZERO_COUNTS` in `qc_per_sample.tsv`) | The ERVmap BED lacks `chr` prefixes while the genome/BAM uses them, or contigs disagree with the FASTA index | Use the ERVmap BED with `chr` prefixes and contig names matching the genome FASTA; do not bypass the guard. |
+| `ERVmap row count != BED row count (truncated -sorted run?)` | `bedtools coverage -sorted` aborted after a contig-order mismatch | Keep the rule's `bedtools sort -faidx` step and the FASTA-index contig names consistent; remove any partial BED/output and re-run. |
+| `merge_aggregate` fails with `manifest samples do not match active samples: missing_from_manifest=...` | A sample in `[[sample_groups]]` was not added to `config.aggregate_samples` | Add every `GROUP/SAMPLE` to `aggregate_samples`; the fixture default is guarded by the hygiene test. |
+| `missing per-sample long table for GROUP/SAMPLE`, or removed samples still appear in outputs | Manifest lists a sample whose long table was not produced, or a stale sample still has a manifest entry | Fix the manifest or re-run the failed sample; the merge deletes stale per-sample tables outside the active manifest only after validation passes. |
+| `tool(s) absent from every sample` or `per-sample tool output(s) are missing` | One of Telescope, TEcount, SQuIRE or ERVmap failed or did not run; the merger refuses to publish an evidence table with an unknown denominator | Inspect the per-rule logs under `{out_dir}/logs/` and `.oxo-flow/logs/`, check the environment, then re-run (`--rerun`). |
+| SQuIRE fails with `squire is not installed in this environment` | The environment lacks SQuIRE (for example a prefix created without the pip section) | Build `envs/squire.yaml` or run `bash scripts/install_squire.sh <env-prefix>`. Do not use `conda install squire`; its bioconda recipe is unsolvable (r-base 3.4.1 needs unpublished icu 54). |
+| SQuIRE `Count` fails with `ZeroDivisionError` or `unique_libsize` referenced before assignment | Stock `Count.py` fails on all-uniquely-mapped samples, or a stray `*.log` sits in SQuIRE's `map_folder` | Keep `squire_patch = "on"` (the rule runs a patched private copy) and let the rule manage the per-sample `map/` folder; do not add extra files there. |
+| Warning `SCI-FEATURECOUNTS-MULTI-OVERLAP` | Expected: upstream featureCounts `-O` counts a read for every overlapping gene, including opposite-strand overlaps | Keep `-O` for TCASIA-comparable gene matrices; gene counts are terminal and do not affect ERV products (see [Deviations](#deviations-from-erv-pipeline)). |
+| Warning `SCI-SORT-THREADS-MEM-PRODUCT`, or `samtools sort` is killed for memory | `-m` × threads exceeds the rule's memory allocation | The workflow uses `-m 512M` × 8 = 4 GB inside the 8G allocation; if you override threads or memory, keep the product within the allocation. |
+| `LOW_COUNTS` QC flags on the shipped fixture | Expected: the synthetic kit has only a few reads, so totals stay below the QC threshold while remaining positive | Check that counts are positive and not `ZERO_COUNTS`; on real data set `squire_read_length` and QC flags reflect sequencing depth. |
+| `oxo-flow` rejects the workflow as too old or unknown syntax | Engine older than `min_version = 0.13.1` or mismatched with the tested surface | Install the CI-pinned oxo-flow v0.36.1 (or a newer release); see [Installation](#installation). |
+| Expected PE rules are skipped when using single-end data, or vice versa | Layout gating: `layout = "se"` runs `fastp_se` / `star_align_se` / `featurecounts_se` / `ervmap_star_se` and skips their PE variants (and conversely) | Set `layout` consistently and provide matching `_1` (and `_2` for PE) FASTQs. The single-end branch is not yet end-to-end verified. |
 
 ## Source
 

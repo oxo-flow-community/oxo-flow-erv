@@ -32,9 +32,9 @@
 # Reference data: test/fixtures/reference is a tiny synthetic kit (20 kb genome,
 # 3 genes, 10 ERV fragments, 4 proviruses) so a fresh clone can be validated
 # without downloading hg38. Point the keys in [config] at real files for a
-# production run, and edit the [[references]] builder below (it is written out
-# for the fixture paths and does not follow [config]); see README "Running on
-# your own data".
+# production run; the [[references]] builder below follows [config] and is
+# skipped when {star_index_dir}/genomeParameters.txt already exists. See README
+# "Running on your own data".
 
 [workflow]
 name = "erv"
@@ -83,6 +83,14 @@ star_out_filter_mismatch_nmax = 15
 # 0 = do not pass --limitBAMsortRAM (STAR then sizes it itself).  The source
 # pipeline pinned ~36 GB; set a byte count to reproduce that exactly.
 star_limit_bam_sort_ram = 0
+# Parameters for the auto-built STAR index below. The defaults (overhang 99,
+# SA index bases 6) are sized for the 20 kb synthetic fixture and its 100 bp
+# reads. For GRCh38/hg38 set star_sjdb_overhang to your read length - 1
+# (e.g. 149 for 150 bp reads) and star_genome_sa_index_nbases to 14, or
+# pre-build the STAR 2.7.7a index at star_index_dir: when
+# {star_index_dir}/genomeParameters.txt exists the builder is skipped.
+star_sjdb_overhang = 99
+star_genome_sa_index_nbases = 6
 
 # --- ERVmap STAR (parameters of the project's ERVmap rerun) ---
 ervmap_multimap_nmax = 1
@@ -134,21 +142,21 @@ min_count = 2
 # cannot leak old rows/QC/evidence into the merged products.
 aggregate_samples = "cohort_a/sample_01,cohort_b/sample_02"
 
-# === Auto-built references ===
-# The builder below is hard-coded to the tiny fixture paths and parameters
-# (--sjdbOverhang 99, --genomeSAindexNbases 6); it does NOT follow the [config]
-# keys above. For real hg38 data either pre-build the index at star_index_dir
-# (with genomeParameters.txt) or edit source/output/build here: real paths,
-# --sjdbOverhang = read length - 1, --genomeSAindexNbases 14 for hg38. See the
+# === Auto-built reference ===
+# The builder follows the [config] paths and index parameters above:
+# source = genome_fa, output = star_index_dir/genomeParameters.txt, and
+# --sjdbOverhang / --genomeSAindexNbases come from star_sjdb_overhang /
+# star_genome_sa_index_nbases. The defaults (99, 6) are fixture-sized; for
+# real hg38 use read length - 1 (e.g. 149) and 14, or pre-build a STAR 2.7.7a
+# index at star_index_dir containing genomeParameters.txt, which is the
+# freshness sentinel and skips this builder (also under --rerun). See the
 # README "Running on your own data" example.
 [[references]]
 name = "star_index_dir"
-source = "test/fixtures/reference/genome.fa"
+source = "{config.genome_fa}"
 # Sentinel file: a half-built index directory must not satisfy freshness.
-output = "test/fixtures/reference/STAR_index/genomeParameters.txt"
-# --genomeSAindexNbases 6 is sized for the 20 kb synthetic genome.
-# For GRCh38 use 14 (STAR's default) and --sjdbOverhang 149 (or read length-1).
-build = "mkdir -p test/fixtures/reference/STAR_index && STAR --runMode genomeGenerate --genomeDir test/fixtures/reference/STAR_index --genomeFastaFiles test/fixtures/reference/genome.fa --sjdbGTFfile test/fixtures/reference/genes.gtf --sjdbOverhang 99 --genomeSAindexNbases 6 --runThreadN 8"
+output = "{config.star_index_dir}/genomeParameters.txt"
+build = "mkdir -p {config.star_index_dir} && STAR --runMode genomeGenerate --genomeDir {config.star_index_dir} --genomeFastaFiles {config.genome_fa} --sjdbGTFfile {config.gene_gtf} --sjdbOverhang {config.star_sjdb_overhang} --genomeSAindexNbases {config.star_genome_sa_index_nbases} --runThreadN 8"
 threads = 8
 memory = "16G"
 
