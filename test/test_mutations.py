@@ -193,12 +193,74 @@ MUTATIONS = [
         "selector": "WorkflowHygieneTest.test_accepted_featurecounts_overlap_warning_is_documented",
     },
     {
+        "name": "readme_chroms_pipe_unescaped",
+        "path": "README.md",
+        "old": "| `chroms` | `\"^chr([0-9]+\\|X\\|Y)$\"` |",
+        "new": "| `chroms` | `\"^chr([0-9]+|X|Y)$\"` |",
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_readme_markdown_tables_are_well_formed",
+    },
+    {
+        "name": "reference_builder_output_fixture_hardcoded",
+        "path": "main.oxoflow",
+        "old": 'output = "{config.star_index_dir}/genomeParameters.txt"',
+        "new": 'output = "test/fixtures/reference/STAR_index/genomeParameters.txt"',
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_reference_builder_follows_config_and_sentinel_is_documented",
+    },
+    {
+        "name": "readme_prebuild_sentinel_claim_reverted",
+        "path": "README.md",
+        "old": "builder is skipped automatically",
+        "new": "builder still runs unless the [[references]] output is edited",
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_reference_builder_follows_config_and_sentinel_is_documented",
+    },
+    {
+        "name": "readme_reference_example_missing_config_key",
+        "path": "README.md",
+        "old": "   star_genome_sa_index_nbases = 14\n",
+        "new": "",
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_readme_reference_example_is_complete_and_consistent",
+    },
+    {
+        "name": "readme_reference_example_overhang_mismatch",
+        "path": "README.md",
+        "old": "   star_sjdb_overhang = 149        # 150 bp reads: read length - 1",
+        "new": "   star_sjdb_overhang = 148        # 150 bp reads: read length - 1",
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_readme_reference_example_is_complete_and_consistent",
+    },
+    {
         "name": "aggregate_manifest_config_drift",
         "path": "main.oxoflow",
         "old": 'aggregate_samples = "cohort_a/sample_01,cohort_b/sample_02"',
         "new": 'aggregate_samples = "cohort_a/sample_01"',
         "module": "test_workflow_hygiene.py",
         "selector": "WorkflowHygieneTest.test_aggregate_manifest_matches_sample_groups",
+    },
+    {
+        "name": "builder_runthreadn_hardcoded",
+        "path": "main.oxoflow",
+        "old": "--runThreadN {config.star_build_threads}",
+        "new": "--runThreadN 8",
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_reference_builder_follows_config_and_sentinel_is_documented",
+    },
+    {
+        "name": "readme_builder_threads_sched_only_doc_reverted",
+        "path": "README.md",
+        "old": (
+            "STAR's real `--runThreadN` comes from\n"
+            "   `star_build_threads` (default 8). The `[[references]]` `threads` / `memory`\n"
+            "   (default 8 / 16G) are the scheduler resource request only — they do not\n"
+            "   change the STAR command"),
+        "new": (
+            "edit its `threads` / `memory` (default 8 / 16G)\n"
+            "   only if you want different builder resources"),
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_reference_builder_follows_config_and_sentinel_is_documented",
     },
 ]
 

@@ -20,6 +20,15 @@ Pins the invariants that are easy to regress without a full run:
     `merge_aggregate` passes the manifest plus active samples instead of
     globbing per-sample tables;
   * both locus-builder rules consume the FASTA index for contig ordering;
+  * the config-driven STAR reference builder follows `[config]` (including
+    `star_build_threads` for the real STAR `--runThreadN`) and a pre-built
+    `genomeParameters.txt` sentinel skips it (statically; by version-aware
+    dry-run and an executed runtime stub-STAR probe when an engine is
+    available);
+  * README Markdown tables are well formed after unescaping `\\|`, and the
+    complete real-reference `[config]` example covers every required key with
+    consistent read length/overhang (and validates with an engine when
+    available);
   * metadata/README agree on the live-verified state and chosen fixture read
     length.
 
@@ -27,8 +36,13 @@ Usage: python3 test/test_workflow_hygiene.py
 """
 import gzip
 import json
+import os
 import re
 import shlex
+import shutil
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -132,6 +146,131 @@ def config_int(key):
     if not match:
         raise AssertionError(f"{key} not found in main.oxoflow")
     return int(match.group(1))
+
+
+def parse_flat_config(text):
+    """Parse `[config]` string/number keys from a TOML-like text snippet."""
+    match = re.search(r"(?ms)^\[config\]\s*$(.*?)(?=^\[|\Z)", text)
+    if not match:
+        raise AssertionError("no [config] block found")
+    config = {}
+    for line in match.group(1).splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = re.match(r'^([A-Za-z0-9_]+)\s*=\s*"([^"]*)"', s)
+        if m:
+            config[m.group(1)] = m.group(2)
+            continue
+        m = re.match(r"^([A-Za-z0-9_]+)\s*=\s*(-?\d+(?:\.\d+)?)\s*(?:#.*)?$", s)
+        if m:
+            config[m.group(1)] = m.group(2)
+    return config
+
+
+def readme_reference_example():
+    """Return the TOML text of README's complete real-reference example."""
+    match = re.search(
+        r"Complete\s+real-reference example.*?```toml\n(.*?)```",
+        README.read_text(), re.DOTALL)
+    if not match:
+        raise AssertionError("README complete real-reference example not found")
+    return textwrap.dedent(match.group(1))
+
+
+def split_markdown_table_row(line):
+    """Split a GFM table row on unescaped `|` (escaped `\\|` stays in the cell)."""
+    s = line.strip()
+    cells = []
+    current = []
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and i + 1 < len(s) and s[i + 1] == "|":
+            current.append("|")
+            i += 2
+            continue
+        if ch == "|":
+            cells.append("".join(current).strip())
+            current = []
+            i += 1
+            continue
+        current.append(ch)
+        i += 1
+    cells.append("".join(current).strip())
+    if s.startswith("|") and cells and cells[0] == "":
+        cells = cells[1:]
+    if (s.endswith("|") and not s.endswith("\\|")
+            and cells and cells[-1] == ""):
+        cells = cells[:-1]
+    return cells
+
+
+def is_markdown_delimiter_row(line):
+    if "|" not in line:
+        return False
+    cells = split_markdown_table_row(line)
+    return bool(cells) and all(
+        re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in cells)
+
+
+def iter_markdown_tables(text):
+    """Yield (header_line, header_cells, [rows]) for GFM tables."""
+    lines = text.splitlines()
+    fence = None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m = re.match(r"^\s*(```+|~~~+)", line)
+        if m:
+            marker = m.group(1)[:3]
+            fence = None if fence == marker else marker
+            i += 1
+            continue
+        if fence is None and "|" in line and i + 1 < len(lines) \
+                and is_markdown_delimiter_row(lines[i + 1]):
+            header_line = i + 1
+            header = split_markdown_table_row(line)
+            delimiter = split_markdown_table_row(lines[i + 1])
+            rows = [(header_line, header), (i + 2, delimiter)]
+            i += 2
+            while i < len(lines):
+                row = lines[i]
+                if not row.strip() or "|" not in row or re.match(
+                        r"^\s*(```+|~~~+)", row):
+                    break
+                rows.append((i + 1, split_markdown_table_row(row)))
+                i += 1
+            yield header_line, header, rows
+            continue
+        i += 1
+
+
+def find_engine():
+    """Return an oxo-flow binary path if one is available for dry-run tests."""
+    candidate = os.environ.get("OXO") or shutil.which("oxo-flow")
+    if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+        return candidate
+    return None
+
+
+def engine_version_tuple(engine):
+    """Return the engine version as a tuple of ints, e.g. (0, 13, 1).
+
+    Returns None when the version cannot be determined. Engine surfaces differ
+    by version (dry-run headers, reference-sentinel awareness), so the
+    engine-backed tests branch on this instead of assuming a newer-only
+    output format.
+    """
+    try:
+        proc = subprocess.run(
+            [engine, "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"(\d+(?:\.\d+)+)", proc.stdout + proc.stderr)
+    if not match:
+        return None
+    return tuple(int(part) for part in match.group(1).split("."))
 
 
 def parse_sample_groups():
@@ -400,16 +539,17 @@ class WorkflowHygieneTest(unittest.TestCase):
         self.assertIn("ERVmap provirus rows `provirus`", region_type)
         self.assertNotIn("schema has only two region types", region_type)
 
-    def test_live_verification_caveat_lists_audit_surface_changes(self):
-        readme = re.sub(r"\s+", " ", README.read_text())
-        start = readme.index("The 2026-12-15 evidence run")
-        end = readme.index("## Source", start)
-        caveat = readme[start:end]
-        self.assertIn("The 2026-12-21 audit fixes", caveat)
+    def test_verification_caveat_lists_later_surface_changes(self):
+        verification = re.sub(
+            r"\s+", " ",
+            (ROOT / "docs" / "verification.md").read_text())
+        start = verification.index("The 2026-12-15 evidence run")
+        end = verification.index("## Test layers", start)
+        caveat = verification[start:end]
+        self.assertIn("2026-12-21 fixes", caveat)
         self.assertIn("`samtools sort -m 512M`", caveat)
         self.assertIn('`region_type = "provirus"`', caveat)
-        self.assertIn("require a fresh bench run to bind new live evidence",
-                      caveat)
+        self.assertIn("fresh end-to-end verification", caveat)
 
     def test_ervmap_and_other_tools_receive_fastp_trimmed_reads(self):
         rules = all_rules()
@@ -485,9 +625,410 @@ class WorkflowHygieneTest(unittest.TestCase):
         self.assertEqual(metadata.get("rating"), "live-verified")
         readme = README.read_text()
         self.assertNotIn("The full DAG has not been run end-to-end", readme)
-        self.assertIn("Live verification", readme)
-        self.assertIn("evidence/oxo-flow-erv/evidence/live/", readme)
+        self.assertIn("Verification", readme)
+        self.assertIn("docs/verification.md", readme)
+        verification = (ROOT / "docs" / "verification.md").read_text()
+        self.assertIn("Live verification", verification)
+        self.assertIn("evidence/oxo-flow-erv/evidence/live/", verification)
         self.assertEqual(metadata.get("rule_count"), len(all_rules()))
+
+    def test_readme_markdown_tables_are_well_formed(self):
+        docs = [README] + sorted((ROOT / "docs").glob("*.md"))
+        tables = 0
+        for path in docs:
+            text = path.read_text()
+            lines = text.splitlines()
+            for header_line, header, rows in iter_markdown_tables(text):
+                tables += 1
+                expected = len(header)
+                self.assertGreaterEqual(
+                    expected, 2,
+                    f"{path.name}:{header_line}: table has fewer than 2 columns")
+                for lineno, cells in rows:
+                    self.assertEqual(
+                        len(cells), expected,
+                        f"{path.name}:{lineno}: table row has {len(cells)} "
+                        f"cells, header at line {header_line} has {expected}: "
+                        f"{lines[lineno - 1]!r}")
+        self.assertGreater(tables, 0, "no Markdown tables found to validate")
+
+    def test_reference_builder_follows_config_and_sentinel_is_documented(self):
+        main_text = MAIN.read_text()
+        match = re.search(r"(?ms)^\[\[references\]\](.*?)(?=^\[\[|\Z)", main_text)
+        self.assertIsNotNone(match, "[[references]] block missing")
+        ref = match.group(1)
+        self.assertIn('name = "star_index_dir"', ref)
+        self.assertIn('source = "{config.genome_fa}"', ref)
+        self.assertIn('output = "{config.star_index_dir}/genomeParameters.txt"', ref)
+        for placeholder in (
+                "{config.star_index_dir}", "{config.genome_fa}",
+                "{config.gene_gtf}", "{config.star_sjdb_overhang}",
+                "{config.star_genome_sa_index_nbases}",
+                "{config.star_build_threads}"):
+            self.assertIn(placeholder, ref,
+                          "STAR reference builder must follow config keys")
+        config = parse_flat_config(main_text)
+        self.assertEqual(config.get("star_sjdb_overhang"), "99")
+        self.assertEqual(config.get("star_genome_sa_index_nbases"), "6")
+        self.assertEqual(config.get("star_build_threads"), "8")
+        self.assertIn("--runThreadN {config.star_build_threads}", ref)
+        self.assertNotIn(
+            "--runThreadN 8", ref,
+            "builder STAR threads must come from star_build_threads, "
+            "not a hard-coded literal")
+        readme = README.read_text()
+        self.assertIn(
+            "`[[references]] star_index_dir` entry follows `[config]`", readme)
+        self.assertIn("builder is skipped automatically", readme)
+        self.assertIn("star_sjdb_overhang", readme)
+        self.assertIn("star_genome_sa_index_nbases", readme)
+        # The builder's real STAR thread count is star_build_threads; the
+        # [[references]] threads/memory are scheduler requests only. The
+        # README must say exactly that and must not advise raising
+        # [[references]] threads expecting a different --runThreadN.
+        self.assertIn("star_build_threads", readme)
+        self.assertIn(
+            "scheduler resource request only", readme,
+            "README must state that [[references]] threads/memory do not "
+            "change the STAR builder command")
+        self.assertNotIn(
+            "only if you want different builder resources", readme,
+            "README must not claim [[references]] threads changes the "
+            "builder resources")
+        metadata = METADATA.read_text()
+        self.assertIn("builder follows [config]", metadata)
+        for old in ("hard-coded to the test fixture",
+                    "hard-coded to the tiny fixture",
+                    "does **not** follow the",
+                    "does not follow [config]"):
+            self.assertNotIn(old, readme)
+            self.assertNotIn(old, metadata)
+            self.assertNotIn(old, main_text)
+
+    def test_readme_reference_example_is_complete_and_consistent(self):
+        example = parse_flat_config(readme_reference_example())
+        required = parse_flat_config(MAIN.read_text())
+        self.assertEqual(
+            set(example), set(required),
+            "README complete example must list every required [config] key "
+            f"(missing: {sorted(set(required) - set(example))}, "
+            f"extra: {sorted(set(example) - set(required))})")
+        for key, value in example.items():
+            self.assertNotEqual(value, "", f"README example empty value for {key}")
+        self.assertEqual(example["squire_read_length"], "150")
+        self.assertEqual(example["star_sjdb_overhang"], "149")
+        self.assertEqual(
+            int(example["star_sjdb_overhang"]),
+            int(example["squire_read_length"]) - 1,
+            "example read length and STAR overhang must follow read length - 1")
+        self.assertEqual(example["star_genome_sa_index_nbases"], "14")
+        self.assertEqual(example["erv_families"], required["erv_families"])
+        self.assertEqual(example["chroms"], required["chroms"])
+        readme = README.read_text()
+        self.assertNotIn("squire_read_length = 100   # set to your actual",
+                         readme)
+
+    def test_reference_sentinel_skips_builder_on_dry_run(self):
+        engine = find_engine()
+        if not engine:
+            self.skipTest("oxo-flow not on PATH (set OXO); engine dry-run check skipped")
+        version = engine_version_tuple(engine)
+        # Only engines >= 0.36.0 are sentinel-aware in dry-run output: with a
+        # pre-built genomeParameters.txt they print a Plan: and omit the
+        # "References: ... would run" line. Older engines back to min_version
+        # 0.13.1 still list the builder line there (cosmetic only — actual
+        # runs skip the builder, which is executed and asserted by
+        # test_reference_sentinel_skips_builder_at_runtime), and engines
+        # < 0.36.0 header the dry-run "DAG: (dry-run)" instead of "Plan:".
+        # Assertions therefore branch on the engine version instead of
+        # assuming a newer-only output format.
+        dry_run_sentinel_aware = bool(version) and version >= (0, 36, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            temp = tmp_path / "tmp"
+            home.mkdir()
+            temp.mkdir()
+            env = dict(os.environ, HOME=str(home), TMPDIR=str(temp))
+            prebuilt = tmp_path / "star_index"
+            prebuilt.mkdir()
+            (prebuilt / "genomeParameters.txt").write_text("stub index\n")
+            empty = tmp_path / "empty_index"
+            empty.mkdir()
+
+            def dry(flags, override):
+                return subprocess.run(
+                    [engine, "dry-run", *flags, str(MAIN), "--samples", "first:1",
+                     f"star_index_dir={override}"],
+                    cwd=str(ROOT), env=env, capture_output=True, text=True,
+                    timeout=120)
+
+            prebuilt_proc = dry([], prebuilt)
+            prebuilt_output = prebuilt_proc.stdout + prebuilt_proc.stderr
+            self.assertEqual(prebuilt_proc.returncode, 0, prebuilt_output[-1000:])
+            if dry_run_sentinel_aware:
+                self.assertIn("Plan:", prebuilt_output)
+                self.assertNotIn(
+                    "References:", prebuilt_output,
+                    "pre-built genomeParameters.txt must skip the reference builder")
+            else:
+                # Older supported engines list the would-run builder in
+                # dry-run even with the sentinel present; the line must name
+                # the configured reference and must not be a hard error.
+                self.assertIn("References:", prebuilt_output)
+                self.assertIn("star_index_dir", prebuilt_output)
+
+            rerun_proc = dry(["--rerun"], prebuilt)
+            rerun_output = rerun_proc.stdout + rerun_proc.stderr
+            self.assertEqual(rerun_proc.returncode, 0, rerun_output[-1000:])
+            if dry_run_sentinel_aware:
+                self.assertNotIn(
+                    "References:", rerun_output,
+                    "--rerun must still reuse a pre-built index sentinel")
+            else:
+                self.assertIn("References:", rerun_output)
+
+            empty_proc = dry([], empty)
+            empty_output = empty_proc.stdout + empty_proc.stderr
+            self.assertEqual(empty_proc.returncode, 0, empty_output[-1000:])
+            self.assertRegex(
+                empty_output,
+                r"References: 1 reference build(\(s\))? would run: star_index_dir")
+            self.assertIn(str(empty / "genomeParameters.txt"), empty_output)
+
+            skip_proc = dry(["--skip-ref-build"], empty)
+            skip_output = skip_proc.stdout + skip_proc.stderr
+            self.assertEqual(skip_proc.returncode, 0, skip_output[-1000:])
+            self.assertNotIn(
+                "References:", skip_output,
+                "--skip-ref-build must suppress reference builds")
+
+    def test_reference_sentinel_skips_builder_at_runtime(self):
+        """Execute the reference-sentinel skip path with a real engine run.
+
+        The dry-run sentinel check above can only observe newer engines'
+        output; this probe executes an actual `oxo-flow run` on every engine
+        >= min_version (0.13.1) with stub `fastp` / `STAR` tools and an
+        env-less workflow copy: with a pre-built sentinel the STAR
+        genomeGenerate builder must never be invoked (fresh run and --rerun),
+        while an empty index directory must attempt it and fail.
+        """
+        engine = find_engine()
+        if not engine:
+            self.skipTest("oxo-flow not on PATH (set OXO); engine runtime check skipped")
+        version = engine_version_tuple(engine)
+        if version and version < (0, 13, 1):
+            self.skipTest(
+                f"engine {'.'.join(map(str, version))} is below min_version "
+                "0.13.1; runtime sentinel check needs the {log} placeholder support")
+        ignore = shutil.ignore_patterns(
+            ".git", "results", "__pycache__", "*.pyc", ".oxo-flow",
+            "STAR_index", "*.fai")
+        star_stub_template = (
+            "#!/usr/bin/env bash\n"
+            "printf 'STAR %s\\n' \"$*\" >> '@STUB_LOG@'\n"
+            "for arg in \"$@\"; do\n"
+            "  if [ \"$arg\" = \"genomeGenerate\" ]; then\n"
+            "    echo \"stub STAR: genomeGenerate invoked\" >> '@STUB_LOG@'\n"
+            "    exit 3\n"
+            "  fi\n"
+            "done\n"
+            "prefix=\"\"\n"
+            "prev=\"\"\n"
+            "for arg in \"$@\"; do\n"
+            "  [ \"$prev\" = \"--outFileNamePrefix\" ] && prefix=\"$arg\"\n"
+            "  prev=\"$arg\"\n"
+            "done\n"
+            "mkdir -p \"$(dirname \"${prefix}Aligned.out.bam\")\"\n"
+            "printf 'stub BAM\\n' > \"${prefix}Aligned.out.bam\"\n"
+            "printf 'stub log final\\n' > \"${prefix}Log.final.out\"\n"
+            "exit 0\n")
+        fastp_stub_template = (
+            "#!/usr/bin/env bash\n"
+            "printf 'fastp %s\\n' \"$*\" >> '@STUB_LOG@'\n"
+            "out1=\"\"; out2=\"\"; html=\"\"; json=\"\"\n"
+            "prev=\"\"\n"
+            "for arg in \"$@\"; do\n"
+            "  case \"$prev\" in\n"
+            "    -o) out1=\"$arg\";; -O) out2=\"$arg\";;"
+            " --html) html=\"$arg\";; --json) json=\"$arg\";;\n"
+            "  esac\n"
+            "  prev=\"$arg\"\n"
+            "done\n"
+            "mkdir -p \"$(dirname \"$out1\")\" \"$(dirname \"${out2:-$out1}\")\""
+            " \"$(dirname \"${html:-$out1}\")\" \"$(dirname \"${json:-$out1}\")\"\n"
+            "printf 'stub R1\\n' > \"$out1\"\n"
+            "printf 'stub R2\\n' > \"${out2:-$out1}\"\n"
+            "printf 'stub html\\n' > \"${html:-$out1}\"\n"
+            "printf 'stub json\\n' > \"${json:-$out1}\"\n"
+            "exit 0\n")
+        # samtools/bedtools stubs keep the run deterministic on bare hosts
+        # (CI has neither): they satisfy the annotation/sort rules with
+        # non-empty placeholder outputs so execution reliably reaches the
+        # (stubbed) STAR alignment regardless of which real tools exist.
+        samtools_stub_template = (
+            "#!/usr/bin/env bash\n"
+            "printf 'samtools %s\\n' \"$*\" >> '@STUB_LOG@'\n"
+            "sub=\"$1\"\n"
+            "out=\"\"; prev=\"\"; last=\"\"\n"
+            "for arg in \"$@\"; do\n"
+            "  [ \"$prev\" = \"-o\" ] && out=\"$arg\"\n"
+            "  prev=\"$arg\"; last=\"$arg\"\n"
+            "done\n"
+            "case \"$sub\" in\n"
+            "  faidx)\n"
+            "    # The locus scripts only read contig names from the index,\n"
+            "    # so emit the real names from the FASTA headers.\n"
+            "    mkdir -p \"$(dirname \"$out\")\"\n"
+            "    awk '/^>/{print substr($0,2)\"\\t0\\t0\\t0\\t0\"}' \"$last\" > \"$out\"\n"
+            "    ;;\n"
+            "  sort|collate)\n"
+            "    mkdir -p \"$(dirname \"$out\")\"\n"
+            "    printf 'stub samtools %s\\n' \"$sub\" > \"$out\"\n"
+            "    ;;\n"
+            "  index)\n"
+            "    mkdir -p \"$(dirname \"$last\")\"\n"
+            "    printf 'stub samtools index\\n' > \"$last\"\n"
+            "    ;;\n"
+            "esac\n"
+            "exit 0\n")
+        bedtools_stub_template = (
+            "#!/usr/bin/env bash\n"
+            "printf 'bedtools %s\\n' \"$*\" >> '@STUB_LOG@'\n"
+            "# sort/coverage outputs are captured by the rule's shell\n"
+            "# redirection, so a non-empty stdout and exit 0 are enough.\n"
+            "printf 'stub bedtools output\\n'\n"
+            "exit 0\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            copy = tmp_path / "repo"
+            shutil.copytree(ROOT, copy, ignore=ignore)
+            # Strip conda env declarations: the probes run the workflow with
+            # PATH stubs instead of conda environments; environment plumbing
+            # is covered by the env tests and is not what is under test here.
+            for path in copy.rglob("*.oxoflow"):
+                path.write_text(re.sub(r"(?m)^conda\s*=.*$", "", path.read_text()))
+            stub_dir = tmp_path / "stub"
+            stub_dir.mkdir()
+            stub_log = tmp_path / "stub.log"
+            for name, template in (
+                    ("STAR", star_stub_template),
+                    ("fastp", fastp_stub_template),
+                    ("samtools", samtools_stub_template),
+                    ("bedtools", bedtools_stub_template)):
+                script = stub_dir / name
+                script.write_text(template.replace("@STUB_LOG@", str(stub_log)))
+                script.chmod(0o755)
+            # The sentinel must be newer than the staged sources: engine
+            # freshness treats a sentinel older than the source FASTA/GTF as
+            # stale and rebuilds (verified on 0.13.1 and 0.36.1).
+            prebuilt = tmp_path / "star_index"
+            prebuilt.mkdir()
+            (prebuilt / "genomeParameters.txt").write_text("stub index\n")
+            empty = tmp_path / "empty_index"
+            empty.mkdir()
+            home = tmp_path / "home"
+            temp = tmp_path / "tmp"
+            home.mkdir()
+            temp.mkdir()
+
+            def run(flags, sentinel_dir):
+                env = dict(os.environ, HOME=str(home), TMPDIR=str(temp))
+                env["PATH"] = f"{stub_dir}{os.pathsep}{env.get('PATH', '')}"
+                return subprocess.run(
+                    [engine, "--no-color", "run", "main.oxoflow",
+                     "--skip-env-setup", "--keep-going", "--samples", "first:1",
+                     f"star_index_dir={sentinel_dir}", *flags],
+                    cwd=str(copy), env=env, capture_output=True, text=True,
+                    timeout=300)
+
+            def reset():
+                stub_log.unlink(missing_ok=True)
+                shutil.rmtree(copy / "results", ignore_errors=True)
+                shutil.rmtree(copy / ".oxo-flow", ignore_errors=True)
+
+            reset()
+            prebuilt_proc = run([], prebuilt)
+            prebuilt_output = prebuilt_proc.stdout + prebuilt_proc.stderr
+            log_text = stub_log.read_text() if stub_log.exists() else ""
+            self.assertNotIn(
+                "failed to build reference", prebuilt_output, prebuilt_output[-1000:])
+            self.assertTrue(stub_log.exists(),
+                            "the run never reached the stubbed tools:\n"
+                            + prebuilt_output[-1500:])
+            self.assertNotIn(
+                "genomeGenerate", log_text,
+                "a pre-built genomeParameters.txt sentinel must skip the "
+                "STAR genomeGenerate builder on an actual run")
+            self.assertIn("--readFilesIn", log_text,
+                          "the run must reach the (stubbed) STAR alignment")
+
+            rerun_proc = run(["--rerun"], prebuilt)
+            rerun_output = rerun_proc.stdout + rerun_proc.stderr
+            rerun_log = stub_log.read_text() if stub_log.exists() else ""
+            self.assertNotIn(
+                "failed to build reference", rerun_output, rerun_output[-1000:])
+            self.assertNotIn(
+                "genomeGenerate", rerun_log,
+                "--rerun with a pre-built sentinel must not rebuild the index")
+
+            reset()
+            empty_proc = run([], empty)
+            empty_output = empty_proc.stdout + empty_proc.stderr
+            empty_log = stub_log.read_text() if stub_log.exists() else ""
+            self.assertNotEqual(
+                empty_proc.returncode, 0,
+                "without the sentinel the builder must attempt genomeGenerate "
+                "(the stub refuses it), so the run must fail:\n" + empty_output[-1000:])
+            self.assertIn("genomeGenerate", empty_log)
+            self.assertIn("Building star_index_dir", empty_output)
+
+    def test_readme_reference_example_validates_with_engine(self):
+        engine = find_engine()
+        if not engine:
+            self.skipTest("oxo-flow not on PATH (set OXO); engine example validation skipped")
+        example_toml = readme_reference_example()
+        ignore = shutil.ignore_patterns(
+            ".git", "results", "__pycache__", "*.pyc", ".oxo-flow",
+            "STAR_index", "*.fai")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            copy = tmp_path / "repo"
+            shutil.copytree(ROOT, copy, ignore=ignore)
+            real = tmp_path / "real"
+            (real / "fastq").mkdir(parents=True)
+            for sample in ("sampleA", "sampleB"):
+                for mate in ("_1", "_2"):
+                    (real / "fastq" / f"{sample}{mate}.fastq.gz").write_bytes(b"")
+            for name in ("GRCh38.primary_assembly.genome.fa",
+                         "gencode.v34.annotation.gtf",
+                         "hg38_rmsk.txt", "ERVmap.chr.bed"):
+                (real / name).write_text("")
+            (real / "star_index").mkdir()
+            (real / "star_index" / "genomeParameters.txt").write_text(
+                "stub index\n")
+            cfg = example_toml.replace("/path/to", str(real)).strip()
+            main_text = re.sub(
+                r"(?ms)^\[config\].*?(?=^# === Auto-built|\n\[\[references\]\])",
+                cfg + "\n\n", MAIN.read_text(), count=1)
+            main_text = re.sub(
+                r"(?ms)^\[\[sample_groups\]\].*?(?=^\[\[include\]\])",
+                '[[sample_groups]]\nname = "my_cohort"\n'
+                'samples = ["sampleA", "sampleB"]\n\n',
+                main_text, count=1)
+            (copy / "main.oxoflow").write_text(main_text)
+            home = tmp_path / "home"
+            temp = tmp_path / "tmp"
+            home.mkdir()
+            temp.mkdir()
+            env = dict(os.environ, HOME=str(home), TMPDIR=str(temp))
+            proc = subprocess.run(
+                [engine, "validate", str(copy / "main.oxoflow")],
+                cwd=str(copy), env=env, capture_output=True, text=True,
+                timeout=120)
+            output = proc.stdout + proc.stderr
+            self.assertEqual(proc.returncode, 0, output[-2000:])
+            self.assertNotIn("error [", output)
 
     def test_ci_pins_engine_0361_with_sha256(self):
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
