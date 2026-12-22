@@ -400,16 +400,17 @@ class WorkflowHygieneTest(unittest.TestCase):
         self.assertIn("ERVmap provirus rows `provirus`", region_type)
         self.assertNotIn("schema has only two region types", region_type)
 
-    def test_live_verification_caveat_lists_audit_surface_changes(self):
-        readme = re.sub(r"\s+", " ", README.read_text())
-        start = readme.index("The 2026-12-15 evidence run")
-        end = readme.index("## Source", start)
-        caveat = readme[start:end]
-        self.assertIn("The 2026-12-21 audit fixes", caveat)
+    def test_verification_caveat_lists_later_surface_changes(self):
+        verification = re.sub(
+            r"\s+", " ",
+            (ROOT / "docs" / "verification.md").read_text())
+        start = verification.index("The 2026-12-15 evidence run")
+        end = verification.index("## Test layers", start)
+        caveat = verification[start:end]
+        self.assertIn("2026-12-21 fixes", caveat)
         self.assertIn("`samtools sort -m 512M`", caveat)
         self.assertIn('`region_type = "provirus"`', caveat)
-        self.assertIn("require a fresh bench run to bind new live evidence",
-                      caveat)
+        self.assertIn("fresh end-to-end verification", caveat)
 
     def test_ervmap_and_other_tools_receive_fastp_trimmed_reads(self):
         rules = all_rules()
@@ -485,8 +486,11 @@ class WorkflowHygieneTest(unittest.TestCase):
         self.assertEqual(metadata.get("rating"), "live-verified")
         readme = README.read_text()
         self.assertNotIn("The full DAG has not been run end-to-end", readme)
-        self.assertIn("Live verification", readme)
-        self.assertIn("evidence/oxo-flow-erv/evidence/live/", readme)
+        self.assertIn("Verification", readme)
+        self.assertIn("docs/verification.md", readme)
+        verification = (ROOT / "docs" / "verification.md").read_text()
+        self.assertIn("Live verification", verification)
+        self.assertIn("evidence/oxo-flow-erv/evidence/live/", verification)
         self.assertEqual(metadata.get("rule_count"), len(all_rules()))
 
     def test_ci_pins_engine_0361_with_sha256(self):

@@ -31,8 +31,10 @@
 #
 # Reference data: test/fixtures/reference is a tiny synthetic kit (20 kb genome,
 # 3 genes, 10 ERV fragments, 4 proviruses) so a fresh clone can be validated
-# without downloading hg38.  Point the keys in [config] at real files for a
-# production run; see README "Requirements".
+# without downloading hg38. Point the keys in [config] at real files for a
+# production run, and edit the [[references]] builder below (it is written out
+# for the fixture paths and does not follow [config]); see README "Running on
+# your own data".
 
 [workflow]
 name = "erv"
@@ -104,7 +106,7 @@ telescope_ncpu = 1
 
 # --- SQuIRE ---
 # 100 matches the 100 bp reads in the shipped test/fixtures/raw kit, so the
-# default config, test/run.sh and the bench run are exact for the fixtures.
+# default config, test/run.sh and CI runs are exact for the fixtures.
 # The upstream source default (and `squire Count --read_length 36` in its rerun
 # scripts) is 36; set this to your actual read length for a production run.
 squire_read_length = 100
@@ -133,8 +135,12 @@ min_count = 2
 aggregate_samples = "cohort_a/sample_01,cohort_b/sample_02"
 
 # === Auto-built references ===
-# NB: this engine (0.13.1) does not expand placeholders inside `build`, so the
-# paths below are written out in full.  Keep them in sync with [config].
+# The builder below is hard-coded to the tiny fixture paths and parameters
+# (--sjdbOverhang 99, --genomeSAindexNbases 6); it does NOT follow the [config]
+# keys above. For real hg38 data either pre-build the index at star_index_dir
+# (with genomeParameters.txt) or edit source/output/build here: real paths,
+# --sjdbOverhang = read length - 1, --genomeSAindexNbases 14 for hg38. See the
+# README "Running on your own data" example.
 [[references]]
 name = "star_index_dir"
 source = "test/fixtures/reference/genome.fa"

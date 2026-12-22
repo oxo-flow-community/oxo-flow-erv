@@ -3,7 +3,7 @@
   "title": "ERV / transposable-element quantification with four tools on one annotation",
   "origin": "port",
   "rating": "live-verified",
-  "engine": "snakemake",
+  "engine": "oxo-flow",
   "source": {
     "repo": "SunPast/ERV-pipeline",
     "url": "https://github.com/SunPast/ERV-pipeline",
@@ -33,11 +33,11 @@
   "tools": ["fastp", "star", "samtools", "subread", "bedtools", "ervmap", "telescope", "tetranscripts", "squire", "python"],
   "description": "RNA-seq from FASTQ to a comparable ERV expression table. fastp trims the reads; STAR aligns the trimmed reads; four published tools then quantify endogenous retroviruses on one RepeatMasker-derived annotation, all from the same trimmed read set (ERVmap at provirus level from the official 3,220-provirus BED with its own strict-unique STAR alignment + bedtools coverage, Telescope and TEtranscripts at locus level on the shared coordinate-sorted STAR BAM, SQuIRE at locus and subfamily level on the same BAM). The ERV definition passes the four certain RepeatMasker ERV families plus the uncertain ERV1?/ERVL? families, reproducing the source dictionary's 693,078 primary-assembly loci / 550 subfamilies; featureCounts gives gene counts from the same BAM; the aggregation layer writes a unified long table, per-sample QC and per-subfamily cross-tool evidence from the explicit config.aggregate_samples manifest (stale per-sample tables from removed samples/cohorts are deleted and excluded). Sample groups (cohorts) are a first-class directory level, and ERVmap is computed here instead of imported, with guards for the BED chromosome-name and contig-order pitfalls; locus GTF/exon/map rows follow the FASTA index contig order. The SQuIRE clean_folder and fetch names are fixed to hg38; paired- and single-end layouts are both supported.",
   "installation": {
-    "engine": "oxo-flow >= 0.13.1",
+    "engine": "oxo-flow >= 0.13.1 (tested with 0.36.1; CI-pinned release asset with SHA-256; compat.yml tests the latest release; main.oxoflow declares min_version 0.13.1)",
     "toolchain": "conda envs — exact version pins (fastp 0.23.4, STAR 2.7.7a, samtools 1.15.1, samtools 1.18 for Telescope, subread 2.0.1, bedtools 2.31.1, telescope 1.0.3, numpy 1.23.5, tetranscripts 2.2.3, python 3.10.8; SQuIRE 0.9.9.92 at commit 885bf4d39cdb98c13036a9019bad12c52f4fd790 with python 2.7.15, bedtools 2.25.0, samtools 1.15.1, stringtie 1.3.3b, pyfaidx 0.5.9.5, six 1.16.0, pip 20.0.2, plus the complete urllib3[secure] pip closure: urllib3 1.25.8, certifi 2019.9.11, cryptography 2.8, cffi 1.14.0, pycparser 2.19, enum34 1.1.10, idna 2.9, ipaddress 1.0.18, pyOpenSSL 19.1.0, PySocks 1.7.1; conda-forge + bioconda)",
     "requirements": [
-      "GRCh38/hg38 genome FASTA, GENCODE GTF, UCSC hg38_rmsk.txt and the official ERVmap BED with a chr prefix (3,220 proviruses)",
-      "reads at reads_dir/<sample>_1.fastq.gz (+ _2.fastq.gz for layout = \"pe\") for every sample in [[sample_groups]]",
+      "GRCh38/hg38 genome FASTA, GENCODE GTF, UCSC hg38_rmsk.txt and the official ERVmap BED with a chr prefix (3,220 proviruses); the auto-built star_index_dir [[references]] builder is hard-coded to the test fixture, so for real references edit its source/output/build (real paths, --sjdbOverhang = read length - 1, --genomeSAindexNbases 14 for hg38) or pre-build a STAR 2.7.7a index containing genomeParameters.txt at star_index_dir",
+      "reads at reads_dir/<sample>_1.fastq.gz (+ _2.fastq.gz for layout = \"pe\") for every sample in [[sample_groups]]; aggregate_samples (comma-separated GROUP/SAMPLE list) must stay in sync with [[sample_groups]]; squire_read_length must match the reads (default 100 matches the fixtures; upstream source default 36)",
       "compute: up to 10 threads per rule (STAR), 32 GB for STAR",
       "conda or mamba at runtime to create the exact-pinned envs/*.yaml environments"
     ]
