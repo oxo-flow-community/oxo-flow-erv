@@ -632,6 +632,25 @@ class WorkflowHygieneTest(unittest.TestCase):
         self.assertIn("evidence/oxo-flow-erv/evidence/live/", verification)
         self.assertEqual(metadata.get("rule_count"), len(all_rules()))
 
+    def test_metadata_engine_contract(self):
+        """A port declares its UPSTREAM workflow engine (site
+        docs/about/workflow-repo-spec.md: "nextflow" | "snakemake");
+        "oxo-flow" names the runtime and belongs only in installation.engine.
+        Upstream SunPast/ERV-pipeline @9075e96 is a Snakemake workflow
+        (workflow/Snakefile at the pinned sha)."""
+        metadata = json.loads(METADATA.read_text())
+        self.assertEqual(metadata.get("origin"), "port")
+        self.assertIn(
+            metadata.get("engine"), ("nextflow", "snakemake"),
+            "port metadata engine must be the upstream workflow engine "
+            "('nextflow' or 'snakemake'), got %r; 'oxo-flow' is the runtime "
+            "and lives in installation.engine only" % (metadata.get("engine"),))
+        install_engine = metadata.get("installation", {}).get("engine", "")
+        self.assertTrue(
+            install_engine.startswith("oxo-flow"),
+            "metadata installation.engine must still declare the oxo-flow "
+            "runtime requirement, got %r" % (install_engine,))
+
     def test_readme_markdown_tables_are_well_formed(self):
         docs = [README] + sorted((ROOT / "docs").glob("*.md"))
         tables = 0
