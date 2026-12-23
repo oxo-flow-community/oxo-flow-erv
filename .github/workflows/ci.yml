@@ -7,7 +7,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Room for the bounded per-env dry-run solves (240s cap each, honest SKIP
+    # on timeout/network) in EnvSolveTest (test/test_env_pins.py).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -19,6 +21,22 @@ jobs:
           tar xzf oxo-flow.tar.gz
           sudo mv oxo-flow /usr/local/bin/
           oxo-flow --version
+
+      # Pinned Miniforge conda (libmamba solver) so EnvSolveTest's linux-64
+      # dry-run solve of every envs/*.yaml executes instead of the honest
+      # "conda not on PATH" skip. Only the conda binary is exposed on PATH
+      # so the suite keeps the system python3. ERV_RUN_FULL_ENV_INSTALL stays
+      # unset: the full squire env-install test remains an explicit opt-in.
+      - name: Install pinned conda (Miniforge 26.11.0-0)
+        run: |
+          curl -fL -o miniforge.sh \
+            https://github.com/conda-forge/miniforge/releases/download/26.11.0-0/Miniforge3-26.11.0-0-Linux-x86_64.sh
+          echo "40056e9f80834988db372dd68fe3c62d1dde98ea1d83d47c68e3850e64d188d7  miniforge.sh" | sha256sum -c -
+          bash miniforge.sh -b -p "$RUNNER_TEMP/miniforge"
+          mkdir -p "$RUNNER_TEMP/conda-bin"
+          ln -s "$RUNNER_TEMP/miniforge/bin/conda" "$RUNNER_TEMP/conda-bin/conda"
+          "$RUNNER_TEMP/conda-bin/conda" --version
+          echo "$RUNNER_TEMP/conda-bin" >> "$GITHUB_PATH"
 
       - name: Validate, lint, dry-run
         run: bash ./test/run.sh
