@@ -262,6 +262,14 @@ MUTATIONS = [
         "module": "test_workflow_hygiene.py",
         "selector": "WorkflowHygieneTest.test_reference_builder_follows_config_and_sentinel_is_documented",
     },
+    {
+        "name": "metadata_engine_declares_runtime_not_upstream",
+        "path": "metadata.json",
+        "old": '"engine": "snakemake",',
+        "new": '"engine": "oxo-flow",',
+        "module": "test_workflow_hygiene.py",
+        "selector": "WorkflowHygieneTest.test_metadata_engine_contract",
+    },
 ]
 
 
